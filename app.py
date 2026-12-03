@@ -225,7 +225,7 @@ GUEST_DUELS_PER_BROWSER = 3      # how many guest duels one browser may start be
 GUEST_DUELS_PER_IP_PER_DAY = 10  # and how many one network (IP address) may start per day. Kept generous:
                                  # a school or a mobile network shares one address between many students
 GUEST_KEEP_HOURS = 24            # guest rows older than this are deleted
-GUEST_PROXIES = 0                # how many reverse proxies (nginx, Caddy...) sit in front of the app.
+GUEST_PROXIES = int(os.environ.get("GUEST_PROXIES", "0"))   # how many reverse proxies (nginx, Caddy...) sit in front of the app.
                                  # 0 = none: the IP is the connection's address. Set 1 behind nginx,
                                  # or every visitor looks like the same IP and the daily limit hits everybody
 GUEST_RESERVED = ("admin", "moderator", "staff", "support", "practicebot", "jdual", "official")
@@ -277,7 +277,8 @@ app = Flask(__name__)
 app.secret_key = load_secret_key()
 # the session cookie is not sent along with requests started by other sites (helps
 # against forged admin actions; the admin forms also carry a CSRF token)
-app.config.update(SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_HTTPONLY=True)
+app.config.update(SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_HTTPONLY=True,
+                  SESSION_COOKIE_SECURE=os.environ.get("SESSION_COOKIE_SECURE", "0") == "1")
 bcrypt = Bcrypt(app)
 # One Socket.IO connection per open page replaces the old polling loops. The game state is
 # still owned by the database: the server pushes a fresh snapshot when something changes.
@@ -6498,6 +6499,9 @@ def admin_unlock_league():
                 flash(f"{nxt['name']} is open. The first players move into it when this league week ends.")
     return redirect(url_for("admin_leagues"))
 
+@app.route("/favicon.ico")
+def favicon():
+    return app.send_static_file("favicon.png")
 
 if __name__ == "__main__":
     check_schema()
@@ -6505,5 +6509,5 @@ if __name__ == "__main__":
     # debug=True is fine on localhost. Turn it OFF before sharing the site
     # through a tunnel or hosting it: debug mode lets visitors run code.
     # One process only: the rooms and the realtime loop live in memory.
-    socketio.run(app, host="127.0.0.1", port=5000, debug=True,
+    socketio.run(app, host="127.0.0.1", port=5000, debug=False,
                  allow_unsafe_werkzeug=True)
