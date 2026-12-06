@@ -1,4 +1,6 @@
+import csv
 import hmac
+import io
 import json
 import math
 import os
@@ -23,6 +25,22 @@ from flask_socketio import SocketIO, emit, join_room
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "duel.db")
+
+# ---------------------------------------------------------------- waitlist
+# True  = WAITLIST MODE. The home page (/ and /q) is the waitlist page (templates/waitlist.html) and sign up / log in
+#         are closed: they send every visitor back to the waitlist. Nobody can start a duel, see a question or
+#         create an account. A player who is ALREADY logged in keeps their session and keeps playing.
+# False = the normal app (landing page, sign up, log in). The emails collected stay in the waitlist table.
+WAITLIST_MODE = True
+# Your own way in while the waitlist is on. Set the environment variable WAITLIST_BYPASS_KEY to a long random
+# string, then open  https://jee.duels.in/login?bypass=<that string>  once: this browser can then log in and
+# sign up as usual (until you log out). Leave it unset and there is no way in except turning WAITLIST_MODE off.
+WAITLIST_BYPASS_KEY = os.environ.get("WAITLIST_BYPASS_KEY", "")
+WAITLIST_PER_IP_PER_DAY = 5       # emails one network (IP address) may add per day (stops a script filling the list)
+WAITLIST_EMAIL_MAX = 254          # longest email address there is
+WAITLIST_SHOW_COUNT_FROM = 25     # the page says "N players are waiting" only from this many on (a tiny number looks bad)
+WAITLIST_CLOSED_ENDPOINTS = frozenset({"signup", "register", "login", "validatelogin"})
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 # ---------------------------------------------------------------- settings
 COUNTDOWN_SECONDS = 14      # "get ready" before question 1. The V/S intro (static/js/vs-intro.js) needs 6s plus the 6s
@@ -549,6 +567,14 @@ QUESTION_REPORTS_SQL = ("CREATE TABLE IF NOT EXISTS question_reports ("
                         "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, "
                         "UNIQUE (question_id, username))")
 
+# The waitlist: one row per email (NOCASE: A@x.com and a@x.com are the same person). ip_hash is the same
+# unreadable hash the guest limit uses, never the address itself. Also created on first use, see waitlist_db().
+WAITLIST_SQL = ("CREATE TABLE IF NOT EXISTS waitlist ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "email TEXT NOT NULL UNIQUE COLLATE NOCASE, "
+                "grade TEXT, ip_hash TEXT, "
+                "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+
 
 def add_notebooks_schema(conn):
     """Named notebooks: a notebooks table and notebook_entries.notebook_id. Added here by itself,
@@ -766,6 +792,7 @@ def check_schema():
         conn.execute(QUESTION_REPORTS_SQL)   # and the table behind the result page's red flag
         conn.execute("CREATE INDEX IF NOT EXISTS idx_qreports_status ON question_reports(status, id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_qreports_question ON question_reports(question_id)")
+        conn.execute(WAITLIST_SQL)           # and the table behind the waitlist page
         cols = [r["name"] for r in conn.execute("PRAGMA table_info(lobbies)")]
         duel_cols = [r["name"] for r in conn.execute("PRAGMA table_info(duels)")]
         q_cols = [r["name"] for r in conn.execute("PRAGMA table_info(questions)")]
@@ -947,12 +974,73 @@ def invite_info(conn, me):
 def index():
     if "username" in session:
         return redirect(url_for("home"))
+    if WAITLIST_MODE:
+        return waitlist_page()
     return redirect(url_for("q"))
 
 
 @app.route("/q")
 def q():
+    if WAITLIST_MODE:
+        return waitlist_page()
     return render_template("question.html")
+
+
+# ---------------------------------------------------------------- waitlist
+# While WAITLIST_MODE is True: the home page is templates/waitlist.html (the landing page with an email form),
+# and the four sign-up / log-in endpoints are closed. POST /waitlist stores the email. GET /admin/waitlist.csv
+# (admins only) downloads the list. Nothing else about the app changes, and WAITLIST_MODE = False turns it all off.
+@app.before_request
+def waitlist_gate():
+    """In waitlist mode sign up and log in lead back to the waitlist, unless this browser used the bypass link."""
+    if not WAITLIST_MODE or request.endpoint not in WAITLIST_CLOSED_ENDPOINTS:
+        return None
+    if session.get("waitlist_bypass"):
+        return None
+    sent = request.args.get("bypass", "")
+    if WAITLIST_BYPASS_KEY and sent and hmac.compare_digest(sent.encode("utf-8"), WAITLIST_BYPASS_KEY.encode("utf-8")):
+        session["waitlist_bypass"] = True
+        return None
+    return redirect(url_for("index"))
+
+
+def waitlist_page(error=None, status=200):
+    """Renders waitlist.html. ?joined=1 (set after a successful signup) swaps the form for a thank-you."""
+    with db() as conn:
+        conn.execute(WAITLIST_SQL)
+        count = conn.execute("SELECT COUNT(*) FROM waitlist").fetchone()[0]
+    return render_template("waitlist.html", error=error, joined=request.args.get("joined") == "1",
+                           count=count if count >= WAITLIST_SHOW_COUNT_FROM else None,
+                           min_q=MIN_QUESTIONS, max_q=MAX_QUESTIONS), status
+
+
+@app.route("/waitlist", methods=["POST"])
+def waitlist_join():
+    if not WAITLIST_MODE:
+        return redirect(url_for("index"))
+    if request.form.get("website", ""):          # the hidden field only a script fills in: pretend it worked
+        return redirect(url_for("index", joined="1"))
+    email = request.form.get("email", "").strip().lower()
+    grade = request.form.get("class", "").strip()
+    if grade not in GRADES:
+        grade = None
+    if len(email) > WAITLIST_EMAIL_MAX or not EMAIL_RE.match(email):
+        return waitlist_page("Enter a valid email address.", 400)
+    key = ip_key()
+    # Behind nginx without GUEST_PROXIES=1 every visitor looks like 127.0.0.1: then the daily limit would block
+    # everybody after a few signups, so it is skipped for a loopback address.
+    limited = client_ip() not in ("127.0.0.1", "::1")
+    with db() as conn:
+        conn.execute(WAITLIST_SQL)
+        if limited:
+            today = conn.execute("SELECT COUNT(*) FROM waitlist WHERE ip_hash = ? AND created_at >= datetime('now', '-1 day')",
+                                 (key,)).fetchone()[0]
+            if today >= WAITLIST_PER_IP_PER_DAY:
+                return waitlist_page("Too many signups from this network today. Try again tomorrow.", 429)
+        # INSERT OR IGNORE: an email that is already on the list gets the same thank-you (nobody can use this
+        # form to find out who has signed up)
+        conn.execute("INSERT OR IGNORE INTO waitlist (email, grade, ip_hash) VALUES (?, ?, ?)", (email, grade, key))
+    return redirect(url_for("index", joined="1"))
 
 
 def signup_page(error=None):
@@ -8206,6 +8294,27 @@ def admin_unlock_league():
                 flash(f"{nxt['name']} is open. The first players move into it when this league week ends.")
     return redirect(url_for("admin_leagues"))
 
+@app.route("/admin/waitlist.csv")
+@admin_required
+def admin_waitlist_csv():
+    """The waitlist as a CSV file (email, class, when). A cell that starts with = + - @ gets a quote in front, so a
+    spreadsheet never runs it as a formula."""
+    with db() as conn:
+        conn.execute(WAITLIST_SQL)
+        rows = conn.execute("SELECT email, grade, created_at FROM waitlist ORDER BY id").fetchall()
+
+    def safe(v):
+        v = "" if v is None else str(v)
+        return "'" + v if v[:1] in ("=", "+", "-", "@") else v
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["email", "class", "joined_at_utc"])
+    for r in rows:
+        w.writerow([safe(r["email"]), safe(r["grade"]), r["created_at"]])
+    return Response(out.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=waitlist.csv"})
+
+
 @app.route("/favicon.ico")
 def favicon():
     return app.send_static_file("favicon.png")
@@ -8217,4 +8326,4 @@ if __name__ == "__main__":
     # through a tunnel or hosting it: debug mode lets visitors run code.
     # One process only: the rooms and the realtime loop live in memory.
     socketio.run(app, host="127.0.0.1", port=5000, debug=False,
-                 allow_unsafe_werkzeug=True)
+                 allow_unsafe_werkzeug=True)

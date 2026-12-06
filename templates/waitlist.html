@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>JEE Duels: join the waitlist</title>
+    <meta name="description" content="1v1 JEE question duels. Free. Join the waitlist for early access.">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/question.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/waitlist.css') }}">
+      <script>document.documentElement.classList.add("js");</script>
+  </head>
+
+  <body>
+    {% macro waitlist_form(fid) %}
+              {% if joined %}
+              <div class="wl-done" id="{{ fid }}" role="status">
+                <h3>You're on the list.</h3>
+                <p>We'll email you when your spot opens. Bring a friend: a duel needs two.</p>
+              </div>
+              {% else %}
+              <form class="wl-form" id="{{ fid }}" action="/waitlist" method="post" novalidate>
+                {% if error %}<p class="wl-error" role="alert">{{ error }}</p>{% endif %}
+                <div class="wl-row">
+                  <label class="wl-sr" for="{{ fid }}-email">Email address</label>
+                  <input type="email" id="{{ fid }}-email" name="email" required maxlength="254" autocomplete="email" inputmode="email" placeholder="you@example.com">
+                  <button class="fd-btn" type="submit">Join the waitlist</button>
+                </div>
+                <div class="wl-row wl-class">
+                  <label class="wl-sr" for="{{ fid }}-class">Your class (optional)</label>
+                  <select id="{{ fid }}-class" name="class">
+                    <option value="">Your class (optional)</option>
+                    <option value="class11">Class 11</option>
+                    <option value="class12">Class 12</option>
+                    <option value="dropper">Dropper</option>
+                  </select>
+                </div>
+                <div class="wl-hp" aria-hidden="true"><label>Leave this empty <input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
+                <p class="wl-note">We only use your email to tell you when your spot opens. No spam, and we never share it.</p>
+              </form>
+              {% endif %}
+    {% endmacro %}
+
+    <nav class="nav-bar">
+      <div class="logo">JEE Duels</div>
+      <div class="nav-buttons">
+        <button id="signupbtn" type="button">Join the waitlist</button>
+      </div>
+    </nav>
+
+    <div class="page-wrapper">
+      <section class="hero">
+        <div class="main-text">
+          <h1 class="main-heading">JEE Duels: <span class="hot">fight to the top.</span></h1>
+          <p class="wl-badge">Early access &middot; opening in waves</p>
+          <p class="lead"><mark class="hl">Challenge a friend</mark> to a 1v1 and turn every practice question into a battle worth winning. Same question, same clock, one winner.</p>
+          {{ waitlist_form('join') }}
+          {% if count %}<p class="wl-count"><strong>{{ count }}</strong> players are already waiting.</p>{% endif %}
+        </div>
+
+        <div class="preview" aria-hidden="true">
+          <div class="preview-top"><span>Live duel: Physics</span><span>Question 1 of 3</span></div>
+          <div class="preview-score"><span class="you">You 1</span><span class="time">0:38</span><span class="rival">1 Rival</span></div>
+          <p class="preview-q">In a resonance tube experiment, the first resonance is at 17.0 cm and the next at 24.5 cm. If the speed of sound is 330 m/s, the tuning fork frequency is:
+            <small>(A) 2200 Hz &nbsp; (B) 3300 Hz &nbsp; (C) 1100 Hz &nbsp; (D) 550 Hz</small>
+          </p>
+          <div class="preview-opts"><span>A</span><span>B</span><span class="picked">C</span><span>D</span></div>
+        </div>
+      </section>
+
+      <section class="section">
+        <h2 class="section-title">How a duel works</h2>
+        <p class="section-lead">Three steps from your first match to your first result.</p>
+        <div class="steps">
+          <div class="step"><h3>1. Pick a subject</h3><p>Choose Physics, Chemistry or Maths. Every duel is {{ min_q }} to {{ max_q }} questions.</p></div>
+          <div class="step"><h3>2. Race the clock</h3><p>Match with a random opponent, or send a four-digit code to a friend.</p></div>
+          <div class="step"><h3>3. Review the duel</h3><p>See who took each point and the correct answer, then climb the leaderboard.</p></div>
+        </div>
+      </section>
+
+      <section class="section">
+        <h2 class="section-title">Practice that pushes back</h2>
+        <p class="section-lead">Solving alone is easy to put off. Solving against someone is not.</p>
+        <div class="features">
+          <div class="feature"><h3>Real pressure</h3><p>You and your rival see the same JEE-style question at the same time, so <mark class="hl">speed and accuracy</mark> both matter.</p></div>
+          <div class="feature"><h3>XP and rank</h3><p>Every finished duel earns XP. Track your wins, losses and win rate on your profile.</p></div>
+          <div class="feature"><h3>Play your friends</h3><p>Create a private duel, share the code, and settle who is ahead in the group.</p></div>
+        </div>
+      </section>
+
+      <section class="section">
+        <h2 class="section-title">Three subjects, one arena</h2>
+        <p class="section-lead">Pick the subject you want to sharpen, or rotate through all three.</p>
+        <div class="subjects">
+          <div class="subject p"><h3>Physics</h3><p>Mechanics, waves, electricity and more.</p></div>
+          <div class="subject c"><h3>Chemistry</h3><p>Physical, organic and inorganic.</p></div>
+          <div class="subject"><h3>Maths</h3><p>Calculus, algebra and coordinate geometry.</p></div>
+        </div>
+      </section>
+
+      <section class="section" id="bank">
+        <h2 class="section-title"><span class="hot">10,000+</span> questions to train on</h2>
+        <p class="section-lead">A deep, diverse bank of JEE-style questions. Practice alone at your own pace, or take any question into a duel.</p>
+        <div class="bank">
+          <div class="bank-stat">
+            <div class="big" data-count="10000">10,000+</div>
+            <p>JEE-style questions across Physics, Chemistry and Maths.</p>
+          </div>
+          <div class="bank-points">
+            <div class="point"><h3>Every chapter</h3><p>Filter by subject and chapter to drill exactly what you are weakest at.</p></div>
+            <div class="point"><h3>Easy to hard</h3><p>Warm up on the basics, then push into the questions that separate ranks.</p></div>
+            <div class="point"><h3>Solo or duel</h3><p>Practice quietly, then challenge a friend on the same topic.</p></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="friends">
+        <div class="social">
+          <div class="social-text">
+            <h2 class="section-title">Your friends are your <mark class="hl">best rivals</mark></h2>
+            <p class="section-lead">Follow the people you study with, see who is online, and <mark class="hl">challenge them</mark> in a tap.</p>
+            <ul class="social-list">
+              <li><h3>Follow friends</h3><p>Keep your classmates close and watch who is climbing the leaderboard.</p></li>
+              <li><h3>Send invites</h3><p>Invite a friend to a duel from their profile, or share a four-digit code.</p></li>
+              <li><h3>Challenge anytime</h3><p>Pick the subject, send it, and they accept when ready.</p></li>
+            </ul>
+          </div>
+          <div class="friends-card" aria-hidden="true">
+            <div class="fc-head"><span>Friends</span><span>Following 3</span></div>
+            <div class="fc-row"><span class="avatar">A</span><span class="fc-name">Aarav<small>Online</small></span><span class="fc-btn">Challenge</span></div>
+            <div class="fc-row"><span class="avatar">M</span><span class="fc-name">Meera<small>Online</small></span><span class="fc-btn">Challenge</span></div>
+            <div class="fc-row off"><span class="avatar">K</span><span class="fc-name">Kabir<small>Offline</small></span><span class="fc-btn ghost">Invite</span></div>
+            <div class="invite">
+              <p><strong>Meera</strong> invited you to a Chemistry duel</p>
+              <div class="invite-actions"><span class="fc-btn">Accept</span><span class="fc-btn ghost">Decline</span></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="final">
+        <h2 class="section-title">Ready for your first duel?</h2>
+        <p class="section-lead">Join the waitlist and we'll let you in as soon as your wave opens.</p>
+        {{ waitlist_form('join-bottom') }}
+      </section>
+
+      <section class="section soon">
+        <h2 class="section-title">This is just the start</h2>
+        <p class="section-lead">Duels and practice are only the first chapter. We are building something much bigger for everyone chasing JEE.</p>
+        <div class="soon-grid">
+          <div class="soon-slot"><h3>Coming soon</h3><p>Better analytics to grasp your performance</p></div>
+          <div class="soon-slot"><h3>Coming soon</h3><p>Fun and engaging ways to practice</p></div>
+          <div class="soon-slot"><h3>Coming soon</h3><p>Much more</p></div>
+        </div>
+      </section>
+    </div>
+
+    <footer class="footer"><span>JEE Duels: fight to the top.</span><span>Free to play &middot; no ads</span></footer>
+
+    <script>
+      // the top button scrolls to the first form (or the thank-you)
+      document.querySelector("#signupbtn").addEventListener("click", function () {
+        var target = document.querySelector("#join");
+        if (target) { target.scrollIntoView({ behavior: "smooth", block: "center" }); }
+        var input = document.querySelector("#join-email");
+        if (input) { input.focus({ preventScroll: true }); }
+      });
+      {% if error %}
+      // after a rejected email the page reloads: bring the form back into view
+      (function () { var f = document.querySelector("#join"); if (f) { f.scrollIntoView({ block: "center" }); } })();
+      {% endif %}
+
+      // Scroll reveal: each whole section eases in once as it enters the viewport
+      (function () {
+        var targets = document.querySelectorAll(".hero, .section, .final");
+        if (!("IntersectionObserver" in window)) {
+          targets.forEach(function (el) { el.classList.add("in"); });
+          return;
+        }
+        function countUp(el) {
+          var end = parseInt(el.dataset.count, 10), start = null, dur = 1600;
+          function tick(t) {
+            if (start === null) start = t;
+            var k = Math.min((t - start) / dur, 1), e = 1 - Math.pow(1 - k, 3);
+            el.textContent = Math.round(end * e).toLocaleString("en-US") + "+";
+            if (k < 1) requestAnimationFrame(tick);
+          }
+          requestAnimationFrame(tick);
+        }
+        var io = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (!entry.isIntersecting) return;
+            var el = entry.target;
+            el.classList.add("in");
+            var num = el.querySelector("[data-count]");
+            if (num) countUp(num);
+            io.unobserve(el);
+          });
+        }, { threshold: 0.06, rootMargin: "0px 0px -10% 0px" });
+        targets.forEach(function (el) {
+          el.classList.add("reveal");
+          io.observe(el);
+        });
+      })();
+    </script>
+  </body>
+</html>
