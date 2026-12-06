@@ -60,3 +60,104 @@ html { -webkit-text-size-adjust: 100%; scroll-padding-top: 76px; }   /* anchors/
   .ds-join input[type="text"] { width: min(12em, 56%); }
   .ds-join-btn { padding: 0 22px; }
 }
+
+/* =====================================================================================
+   Layout pass: mode cards (home / practice / special duels), Doubles setup + wait,
+   the Doubles match and the Doubles result. Loaded last, so it wins.
+   ===================================================================================== */
+
+/* ---------- A. mode cards: equal height, buttons on one line at the bottom (all screens) ---------- */
+.modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 20px; align-items: stretch; }
+.modes > .card.mode { display: flex; flex-direction: column; height: 100%; margin: 0; min-width: 0; }
+.modes > .card.mode > p { margin-bottom: 0; }
+.modes > .card.mode .btn-row { margin-top: auto; padding-top: 24px; align-items: center; }
+.modes > .card.mode .btn-row .btn { flex: 0 0 auto; }
+
+/* ---------- B. phones / small tablets ---------- */
+@media (max-width: 859.98px) {
+  .skills { display: none !important; }                       /* "Skills required / Improves" panel */
+  .modes { grid-template-columns: 1fr; gap: 14px; }
+  .modes > .card.mode { height: auto; padding: 18px; }
+  .modes > .card.mode h2 { font-size: 22px; }
+  .modes > .card.mode .btn-row { padding-top: 16px; }
+  .modes > .card.mode .btn-row .btn { flex: 1 1 100%; min-height: 50px; }
+  .container, .modes-wrap { padding-left: 14px; padding-right: 14px; }
+  h1 { font-size: clamp(28px, 8vw, 38px); }
+}
+
+/* ---------- C. Doubles setup + wait ---------- */
+@media (max-width: 560px) {
+  .df-page, .duel-page { padding-left: 12px; padding-right: 12px; }
+  .ds-actions { display: grid; grid-template-columns: 1fr; gap: 10px; }
+  .ds-go { width: 100%; min-height: 52px; justify-content: center; }
+  #wait.card { padding: 20px 16px; }
+  #wait h2 { font-size: 22px; overflow-wrap: anywhere; }
+  #wait .btn-row .btn { flex: 1 1 100%; }
+  .db-res button { padding: 8px 10px; font-size: 15px; }
+  .db-res button span:first-of-type { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+
+/* ---------- D. Doubles match ---------- */
+@media (max-width: 560px) {
+  body.center-page .stage { padding: 12px 10px 76px; }                    /* room for the Chat button */
+  body.center-page .scorebar { grid-template-columns: 1fr auto 1fr; padding: 8px 10px; gap: 6px; }
+  body.center-page .scorebar .player { gap: 6px; min-width: 0; align-items: center; }
+  body.center-page .scorebar .name { font-size: 13px; max-width: 64px; }
+  body.center-page .scorebar .pts { font-size: 26px; }
+  body.center-page .scorebar .mid { font-size: 12px; }
+  body.center-page .scorebar #timer { font-size: 20px; }
+  body.center-page .scorebar .avs .av { width: 28px; height: 28px; }
+  .options { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .opt { min-height: 52px; font-size: 19px; }
+  .opt.tentative, .opt.picked { border-width: 2px; }
+  #questionBox .btn-row { gap: 8px; }
+  #questionBox .btn-row #submit { flex: 1 1 100%; min-height: 52px; }
+  #teamNote { font-size: 14px; }
+  .dl-banner { padding: 11px 12px 13px; font-size: 14px; }
+  .reactions .react-group { display: flex; flex-wrap: wrap; gap: 6px; }
+  .dbl-chat.open { left: 8px; right: 8px; bottom: 64px; max-width: none; height: min(60vh, 420px); }
+  .dbl-chat-send input { font-size: 16px; }                                /* stops iOS zoom-on-focus */
+  .dbl-chat-toggle { left: 10px; bottom: 10px; min-height: 44px; }
+}
+
+/* ---------- E. Doubles result ---------- */
+@media (max-width: 560px) {
+  .rs-wrap { margin: 12px auto 48px; padding: 0 12px; }
+  .rs-hero { padding: 18px 12px; }
+  .rs-title { font-size: clamp(30px, 9vw, 40px); }
+  .rs-versus { gap: 6px; margin-top: 18px; }
+  .rs-player { width: clamp(84px, 30vw, 120px); }
+  .rs-tm .av { width: 52px; height: 52px; }
+  .rs-tm + .rs-tm { margin-left: -18px; }
+  .rs-pname { font-size: 13px; }
+  .rs-mate-cap { font-size: 12px; text-align: center; }
+  .rs-score { font-size: clamp(44px, 14vw, 64px); }
+  .rs-actions .btn, .rs-actions form, .rs-actions a { flex: 1 1 100%; }
+  .rs-dash { gap: 14px; }
+  .rs-card { padding: 16px; border-radius: 16px; }
+  .rs-xpbig span#xpNum { font-size: 56px; }
+  .rs-chips li { font-size: 13px; padding: 5px 10px; }
+  .rs-tiers { gap: 3px; }
+  .rs-tier small { font-size: 10px; }
+  .rs-stats { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .rs-stat { padding: 10px 12px; }
+  .rs-review { grid-template-columns: 1fr; gap: 12px; }
+  .rs-q { padding: 12px; }
+  .rs-qimg, .rs-q img { max-width: 100%; height: auto; }
+}
+
+/* ---------- F. setup boxes on phones: drop the numbered rail so the pickers get the full width ---------- */
+@media (max-width: 560px) {
+  .setup { padding: 20px 14px 18px; }
+  .step { display: block; padding-bottom: 22px; }
+  .step::before, .step-n { display: none !important; }
+  .step-t { padding-top: 0; margin-bottom: 10px; font-size: 19px; }
+  .ds-seg label { font-size: clamp(14px, 4.2vw, 18px); }
+  .ps-stepper { grid-template-columns: 44px minmax(0, 1fr) 44px; }
+  .ps-sbtn { width: 44px; height: 44px; }
+  .ds-go { white-space: normal; text-align: center; }
+  .ps-note { font-size: 14px; padding: 12px; }
+  .ps-history.card { overflow-x: auto; }
+  .tablewrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+}
+@media (max-width: 859.98px) { .ps-back { margin-bottom: 4px; } }

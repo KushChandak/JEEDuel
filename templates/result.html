@@ -12,6 +12,39 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/result.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/promo.css') }}?v=1">
     <script src="{{ url_for('static', filename='js/notebook.js') }}" defer></script>
+    {% if rows and rows[0].formula %}
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js" defer></script>
+    <style>
+      .rs-fq { padding: 16px 18px; text-align: left; }
+      .rs-fq-q { font: 600 20px/1.5 var(--font-display); color: var(--text); margin: 0 0 12px; }
+      .rs-fq-opts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+      @media (max-width: 560px) { .rs-fq-opts { grid-template-columns: 1fr; } }
+      .rs-fq-opt { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+      .rs-fq-opt.right { border-color: var(--good, #3ecf8e); box-shadow: inset 0 0 0 1px var(--good, #3ecf8e); }
+      .rs-fq-l { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; border: 1.5px solid currentColor; font: 700 15px var(--font-display); }
+      .rs-fq-f { min-width: 0; overflow-x: auto; overflow-y: hidden; font-size: 18px; }
+    </style>
+    <script>
+      document.addEventListener("DOMContentLoaded", function () {
+        function draw() {
+          if (!window.renderMathInElement) return false;
+          document.querySelectorAll(".rs-fq").forEach(function (el) {
+            try {
+              renderMathInElement(el, { delimiters: [
+                { left: "$$", right: "$$", display: true }, { left: "$", right: "$", display: false },
+                { left: "\\(", right: "\\)", display: false }, { left: "\\[", right: "\\]", display: true }
+              ], throwOnError: false });
+            } catch (e) {}
+          });
+          return true;
+        }
+        var tries = 0;
+        (function wait() { if (!draw() && tries++ < 50) setTimeout(wait, 100); })();   // KaTeX loads deferred
+      });
+    </script>
+    {% endif %}
     <style>
       /* Result page timing: every .rs-rise block fades in at its own --d (ms). Always on, whatever the motion setting. */
       html body .rs-rise { opacity: 0; animation: rsx-in 0.6s cubic-bezier(0.16, 1, 0.3, 1) both !important; animation-delay: var(--d, 0ms) !important; }
@@ -179,7 +212,7 @@
           </ul>
           {% if xp_note %}<p class="rs-small">{{ xp_note }}</p>{% endif %}
           {% else %}
-          <p class="rs-small">No XP was recorded for this match.</p>
+          <p class="rs-small">{% if is_bot %}Bot matches pay no XP.{% else %}No XP was recorded for this match.{% endif %}</p>
           {% endif %}
           <div class="rs-totals">
             <div><small>Total XP</small><strong data-count="{{ stats.total_xp }}" data-from="{{ stats.total_xp - (xp_gain or 0) }}">{{ stats.total_xp }}</strong></div>
@@ -199,6 +232,7 @@
           <div id="eloSwap">
           {% if promo %}{{ elo_state(elo, promo.from, true) }}{% else %}{{ elo_state(elo, elo.tier if elo.ranked else 0) }}{% endif %}
           </div>
+          {% if is_bot %}<p class="rs-small">Bot match: your rating moves by 25% of a normal duel.{% if not elo.ranked %} It doesn't count toward your placement duels.{% endif %}{% if bot_note %} {{ bot_note }}{% endif %}</p>{% endif %}
           {% else %}
           {% if elo_now and elo_now.ranked %}
           <div class="rs-elohead el-{{ elo_now.tier }}">
@@ -213,7 +247,7 @@
           <p class="rs-small">{{ elo_now.games }}/5 rated duels to get ranked.</p>
           {% endif %}
           <p class="rs-small">
-            {% if is_bot %}Your Elo rating is not affected by bot matches.
+            {% if is_bot %}This bot match didn't change your rating.
             {% else %}This duel didn't change your rating.{% endif %}
           </p>
           {% endif %}
@@ -274,7 +308,7 @@
               </div>
               <div class="rs-qtools">
                 {# bookmark: saves the question to your notebook (Practice > Notebook) #}
-                <button type="button" class="bookmark" data-qid="{{ r.question_id }}" data-saved="{{ 1 if r.bookmarked else 0 }}" data-source="{{ 'bot' if is_bot else 'duel' }}"></button>
+                {% if not r.formula %}<button type="button" class="bookmark" data-qid="{{ r.question_id }}" data-saved="{{ 1 if r.bookmarked else 0 }}" data-source="{{ 'bot' if is_bot else 'duel' }}"></button>{% endif %}
                 {# red flag: report a wrong question / answer key to the admins #}
                 <button type="button" class="qreport{{ ' reported' if r.reported }}" data-qid="{{ r.question_id }}" data-reported="{{ 1 if r.reported else 0 }}" aria-pressed="{{ 'true' if r.reported else 'false' }}" aria-label="{{ 'Question reported' if r.reported else 'Report this question' }}" title="{{ 'Reported - thanks' if r.reported else 'Report a problem with this question' }}">
                   <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false">
@@ -287,7 +321,18 @@
             {% if r.away %}
             <p class="rs-away">{{ 'You' if r.away == 'me' else 'Your opponent' if r.away == 'opponent' else 'Both players' }} left the tab too long.</p>
             {% endif %}
+            {% if r.formula %}
+            <div class="board rs-fq">
+              <p class="rs-fq-q">{{ r.formula.question }}</p>
+              <div class="rs-fq-opts">
+                {% for c in ['a','b','c','d'] %}
+                <div class="rs-fq-opt{{ ' right' if c|upper == r.correct }}"><span class="rs-fq-l">{{ c|upper }}</span><span class="rs-fq-f">{{ r.formula.options[c] }}</span></div>
+                {% endfor %}
+              </div>
+            </div>
+            {% elif r.image %}
             <div class="board"><img src="{{ url_for('static', filename=r.image) }}" alt="{{ 'Skipped question' if r.skipped else 'Question ' ~ r.no }}" loading="lazy"></div>
+            {% endif %}
           </article>
           {% endfor %}
         </div>

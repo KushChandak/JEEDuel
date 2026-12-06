@@ -203,7 +203,8 @@ html { -webkit-text-size-adjust: 100%; }
     <div id="menuBody" class="menu-body">
       <div class="menu-inner">
         <div class="menu-links">
-          <a href="{{ url_for('home') }}"{% if ep == 'home' %} aria-current="page"{% endif %}><svg class="mi" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9v11.5h14V9"/><path d="M10 20.5v-6h4v6"/></svg>Home</a>
+          <a href="{{ url_for('home') }}"{% if ep in ('home', 'duel_random', 'duel_friend') %} aria-current="page"{% endif %}><svg class="mi" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9v11.5h14V9"/><path d="M10 20.5v-6h4v6"/></svg>Home</a>
+          <a href="{{ url_for('special_duels') }}"{% if ep in ('special_duels', 'formula_rapid', 'doubles') %} aria-current="page"{% endif %}><svg class="mi" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 3.5l17 17M20.5 3.5l-17 17M14 18l4-4M6 14l4 4"/></svg>Special duels</a>
           <a href="{{ url_for('practice') }}"{% if ep in ('practice', 'practice_solo', 'practice_bot') %} aria-current="page"{% endif %}><svg class="mi" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="0.9" fill="currentColor"/></svg>Practice</a>
           <a href="{{ url_for('notebook_page') }}"{% if ep in ('notebook_page', 'practice_notebook') %} aria-current="page"{% endif %}><svg class="mi" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 3h11a1.5 1.5 0 0 1 1.5 1.5v15a1.5 1.5 0 0 1-1.5 1.5h-11V3Z"/><path d="M6.5 3A2.5 2.5 0 0 0 4 5.5v13A2.5 2.5 0 0 0 6.5 21"/><path d="M10 8h5.5M10 12h5.5"/></svg>Notebook</a>
           <a href="{{ url_for('leaderboard') }}"{% if ep in ('leaderboard', 'league_page') %} aria-current="page"{% endif %}><svg class="mi" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18"/><path d="M4.5 21v-8h4.5v8M9.75 21V6h4.5v15M15 21v-5.5h4.5V21"/></svg>Leaderboard</a>

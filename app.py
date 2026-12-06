@@ -10,6 +10,7 @@ import statistics
 import struct
 import threading
 import time
+import unicodedata
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from functools import wraps
@@ -36,6 +37,32 @@ WRONG_ANSWER_GIVES_POINT_TO_OPPONENT = False  # legacy setting; wrong answers no
 WRONG_ANSWER_LOCKOUT_SECONDS = 30  # opponent's time to solve after a wrong answer
 HOST_FRESH_SECONDS = 15    # only match with hosts that are still on the lobby page
 SUBJECTS = ("math", "physics", "chemistry")
+FORMULA_SECONDS = 20        # Formula rapid fire: every question has this many seconds, no option lock
+FORMULA_MIN_QUESTIONS = 5   # ... and a random 5 to 10 questions per duel
+FORMULA_MAX_QUESTIONS = 10
+FORMULA_REWARD = 0.5         # rapid fire pays this share of what a normal duel pays (XP and daily goal progress)
+FORMULA_STUB = "formula/"    # questions.image_path of a formula question is 'formula/<formula_questions.id>'
+# Doubles (2v2 team duels, Special duels). A team answers with ONE voice: each teammate PICKS an option (it shows
+# yellow to the two of them only) and the team's answer is locked only when both picked the same option.
+DOUBLES_ID_BASE = 1_000_000_000   # popup invite ids from this number up are doubles invites (id - BASE = doubles_invites.id)
+DOUBLES_QUEUE_FRESH = 90          # a queue entry whose waiting page was not seen for this long is dropped (browsers slow hidden tabs down a lot)
+DOUBLES_INVITE_FRESH = 90         # same for a teammate invite whose sender left the waiting page
+DOUBLES_MISMATCH_SECONDS = 1.6    # when teammates pick different options both stay yellow this long, then reset
+DOUBLES_GONE_SECONDS = 15         # a teammate not heard from for this long is "gone": the other one answers for the team
+DOUBLES_COUNTDOWN_SECONDS = 17    # a doubles countdown is longer than a 1v1 one (COUNTDOWN_SECONDS): the V/S film (x1.5) + count reel (x1.5) + 3 s
+DOUBLES_CHAT_MAX = 200           # longest team chat message (characters)
+DOUBLES_CHAT_BURST = 5            # at most this many messages from one player ...
+DOUBLES_CHAT_WINDOW = 10          # ... in this many seconds
+DOUBLES_CHAT_HISTORY = 50         # how many past messages a player gets when they open the match
+DOUBLES_REWARD = 1.0              # share of a normal duel's DAILY-GOAL progress that doubles pays (1.0 = the same). XP: DOUBLES_XP_SHARE
+DOUBLES_XP_SHARE = 0.75           # share of a normal duel's XP that doubles pays (before the repeat-opponent guard)
+DOUBLES_ELO_MAX_GAIN = 30         # most rating points one doubles match can ADD to a player ...
+DOUBLES_ELO_MAX_LOSS = 5          # ... and most it can TAKE away
+AWAY_WIN_SHARE = 0.75             # ALL duels (1v1, doubles, formula): a question won because the rival left the tab pays this
+                                  # share of what a normally won question pays (XP: XP_PER_CORRECT; Elo: the gain is scaled the same way)
+DOUBLES_AWAY_XP_PENALTY = 15      # doubles: XP taken off a player for EVERY question they left the tab on (the total can go below 0)
+DOUBLES_AWAY_ELO_PENALTY = 3      # doubles: rating points taken off for every such question, on top of the normal change (never below ELO_FLOOR)
+DOUBLES_TEAMS = ("A", "B")
 MIN_QUESTIONS = 3         # every duel gets a RANDOM number of questions from MIN to MAX.
 MAX_QUESTIONS = 5         # Players never choose it: fewer settings = a bigger matchmaking pool.
 MAX_SKIPS = 1              # skips allowed per duel. A skip needs BOTH players to press it.
@@ -86,6 +113,7 @@ ELO_PROVISIONAL = 15        # rated duels that count as "first duels"
 ELO_RANKED_AFTER = 5        # the rating number and tier are hidden until this many rated duels (early ratings jump around)
 ELO_TIERS = ((2000, 5, "Master"), (1650, 4, "Expert"), (1400, 3, "Contender"),
              (1200, 2, "Challenger"), (0, 1, "Aspirant"))      # (lowest rating, tier number, name): names only, no separate queues
+ELO_SHARE_FORMULA = 0.25    # Formula rapid fire moves a rating this share of what a normal duel does (gain AND loss)
 ELO_WINDOW_START = 100      # quick match: a waiting host only takes a player within this many rating points ...
 ELO_WINDOW_GROWTH = 10      # ... plus this many more for every second the host has waited
 
@@ -175,8 +203,8 @@ BOT_MIN_P = 0.15                # the bot is never hopeless and never perfect
 BOT_MAX_P = 0.95
 BOT_QUESTION_WEIGHT = 0.6       # how strongly a question that is hard / easy for everybody moves the bot
 BOT_QUESTION_MIN_ATTEMPTS = 10  # answers a question needs in solo practice before that counts
-BOT_XP_FACTOR = 0.25            # a bot match pays this share of what the same result would pay against a player
-BOT_XP_DAILY_CAP = 200          # most XP bot matches can pay one player in any 24 hours (stops XP farming)
+BOT_ELO_FACTOR = 0.25           # a bot match moves your rating by this share of what the same result would move it in a normal duel
+BOT_ELO_DAILY_CAP = 50          # most rating points bot matches can ADD for one player in any 24 hours (stops rating farming; losses always count)
 BOT_FORM_STEP = 0.05            # stronger / weaker after the player won / lost 2 of the last 3 bot duels
 
 # Daily goal meters (home = online duels, practice page = solo practice) and the green activity
@@ -468,6 +496,12 @@ SQUAD_INVITES_SQL = ("CREATE TABLE IF NOT EXISTS squad_invites ("
                      "CHECK (status IN ('pending', 'accepted', 'declined', 'expired')), "
                      "created_at REAL NOT NULL, responded_at REAL)")
 
+BOT_ELO_SQL = ("CREATE TABLE IF NOT EXISTS bot_elo ("
+               "id INTEGER PRIMARY KEY AUTOINCREMENT, lobby_id INTEGER NOT NULL UNIQUE, "
+               "username TEXT NOT NULL, subject TEXT NOT NULL, rating_before REAL NOT NULL, "
+               "rating_after REAL NOT NULL, delta_full INTEGER NOT NULL DEFAULT 0, "
+               "finished_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+
 BOT_XP_SQL = ("CREATE TABLE IF NOT EXISTS bot_xp ("
               "id INTEGER PRIMARY KEY AUTOINCREMENT, lobby_id INTEGER NOT NULL UNIQUE, "
               "username TEXT NOT NULL, xp INTEGER NOT NULL DEFAULT 0 CHECK (xp >= 0), "
@@ -553,6 +587,7 @@ def _slot_plan(raw):
         defs += [(f"q{i}_id", f"q{i}_id INTEGER REFERENCES questions(id)"),
                  (f"w{i}_id", f"w{i}_id TEXT REFERENCES users(username) ON DELETE SET NULL"),
                  (f"sk{i}", f"sk{i} INTEGER NOT NULL DEFAULT 0")]
+    defs.append(("mode", "mode TEXT NOT NULL DEFAULT 'normal'"))      # 'normal' (image questions) or 'formula' (Formula rapid fire)
     defs.append(("chapters", "chapters TEXT"))        # chosen chapters (JSON list); NULL = settings were not chosen by a player
     add["lobbies"] = [d for c, d in defs if c not in have]
     if "duel_invites" in tables:
@@ -615,15 +650,101 @@ def widen_lobby_slots():
         raw.close()
 
 
+def add_duel_mode_column(conn):
+    """duels.mode: 'normal' or 'formula' (Formula rapid fire). Added by itself at start-up, no init_db.py needed."""
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(duels)")]
+    if cols and "mode" not in cols:
+        conn.execute("ALTER TABLE duels ADD COLUMN mode TEXT NOT NULL DEFAULT 'normal'")
+
+
+# Doubles tables. Made by check_schema() at start-up (CREATE TABLE IF NOT EXISTS), no init_db.py needed.
+#   doubles_invites        "play with a teammate": an invite that also shows up in the invite popup
+#   doubles_queue          one row per search: size 1 = a player alone, size 2 = two friends queuing together
+#   doubles_queue_members  who is in a search (and when each one's waiting page was last seen)
+#   doubles_matches        a 2v2 duel; question_ids = JSON list; cur_q / q_started / q_ended run like a 1v1 lobby
+#   doubles_players        the four players, their team (A / B) and, once finished, correct answers + XP
+#   doubles_picks          each player's CURRENT pick for a question (what shows yellow)
+#   doubles_team_q         a team's locked answer for a question (+ the teammates' disagreement counter)
+#   doubles_chat           team chat: every message belongs to ONE team and only that team's two players can get it
+#   doubles_away           who left the tab on a question that their team lost for it (+ the team that got the point, if any)
+#   doubles_reactions      quick reactions (emoji / preset messages): shown to all four players, on the sender's picture
+#   doubles_reports        a player reporting one of the other three players of the match (admin page: Flags overview)
+DOUBLES_SQL = (
+    """CREATE TABLE IF NOT EXISTS doubles_invites (
+         id INTEGER PRIMARY KEY AUTOINCREMENT, from_user TEXT NOT NULL, to_user TEXT NOT NULL,
+         subject TEXT NOT NULL, syllabus TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+         queue_id INTEGER, from_seen REAL NOT NULL, created_at REAL NOT NULL, expires_at REAL NOT NULL,
+         responded_at REAL)""",
+    """CREATE TABLE IF NOT EXISTS doubles_queue (
+         id INTEGER PRIMARY KEY AUTOINCREMENT, subject TEXT NOT NULL, syllabus TEXT NOT NULL,
+         size INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'waiting', match_code TEXT, note TEXT,
+         created_at REAL NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS doubles_queue_members (
+         queue_id INTEGER NOT NULL, username TEXT NOT NULL, seen REAL NOT NULL,
+         PRIMARY KEY (queue_id, username))""",
+    """CREATE TABLE IF NOT EXISTS doubles_matches (
+         id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, subject TEXT NOT NULL,
+         syllabus TEXT NOT NULL, num_questions INTEGER NOT NULL, question_ids TEXT NOT NULL,
+         status TEXT NOT NULL DEFAULT 'playing', cur_q INTEGER NOT NULL DEFAULT 1, q_started REAL NOT NULL,
+         q_ended REAL, winner_team TEXT, finish_reason TEXT, finished_at REAL, created_at REAL NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS doubles_players (
+         match_id INTEGER NOT NULL, username TEXT NOT NULL, team TEXT NOT NULL, seen REAL NOT NULL,
+         correct INTEGER NOT NULL DEFAULT 0, xp INTEGER NOT NULL DEFAULT 0,
+         PRIMARY KEY (match_id, username))""",
+    """CREATE TABLE IF NOT EXISTS doubles_picks (
+         match_id INTEGER NOT NULL, q_no INTEGER NOT NULL, username TEXT NOT NULL, choice TEXT NOT NULL,
+         picked_at REAL NOT NULL, PRIMARY KEY (match_id, q_no, username))""",
+    """CREATE TABLE IF NOT EXISTS doubles_team_q (
+         match_id INTEGER NOT NULL, q_no INTEGER NOT NULL, team TEXT NOT NULL, choice TEXT,
+         is_correct INTEGER, locked_at REAL, mismatch_at REAL, mismatches INTEGER NOT NULL DEFAULT 0,
+         PRIMARY KEY (match_id, q_no, team))""",
+    """CREATE TABLE IF NOT EXISTS doubles_chat (
+         id INTEGER PRIMARY KEY AUTOINCREMENT, match_id INTEGER NOT NULL, team TEXT NOT NULL,
+         username TEXT NOT NULL, body TEXT NOT NULL, created_at REAL NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS doubles_reactions (
+         id INTEGER PRIMARY KEY AUTOINCREMENT, match_id INTEGER NOT NULL, username TEXT NOT NULL,
+         reaction TEXT NOT NULL, created_at REAL NOT NULL)""",
+    "CREATE INDEX IF NOT EXISTS idx_dbl_reactions ON doubles_reactions(match_id, username, id)",
+    """CREATE TABLE IF NOT EXISTS doubles_reports (
+         id INTEGER PRIMARY KEY AUTOINCREMENT, match_id INTEGER NOT NULL, reporter TEXT NOT NULL, target TEXT NOT NULL,
+         relation TEXT NOT NULL, reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'new',
+         reviewed_by TEXT, reviewed_at TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+         UNIQUE (match_id, reporter, target))""",
+    "CREATE INDEX IF NOT EXISTS idx_dbl_reports_target ON doubles_reports(target, status)",
+    """CREATE TABLE IF NOT EXISTS doubles_away (
+         match_id INTEGER NOT NULL, q_no INTEGER NOT NULL, username TEXT NOT NULL, team TEXT NOT NULL,
+         point_team TEXT, PRIMARY KEY (match_id, q_no, username))""",
+    "CREATE INDEX IF NOT EXISTS idx_dbl_chat ON doubles_chat(match_id, team, id)",
+    "CREATE INDEX IF NOT EXISTS idx_dbl_queue_pool ON doubles_queue(status, subject, syllabus)",
+    "CREATE INDEX IF NOT EXISTS idx_dbl_players_user ON doubles_players(username)",
+    "CREATE INDEX IF NOT EXISTS idx_dbl_invites_to ON doubles_invites(to_user, status)",
+)
+
+
+def add_doubles_schema(conn):
+    """The doubles tables (safe to call again)."""
+    for sql in DOUBLES_SQL:
+        conn.execute(sql)
+    cols = [r["name"] for r in conn.execute("PRAGMA table_info(doubles_players)")]
+    for col, kind in (("elo_before", "INTEGER"), ("elo_after", "INTEGER"),    # the rating before / after the match
+                      ("away_since", "REAL")):                                # when this player's tab was hidden (NULL = visible)
+        if col not in cols:                                                   # (all added by themselves)
+            conn.execute("ALTER TABLE doubles_players ADD COLUMN %s %s" % (col, kind))
+
+
 def check_schema():
     """Stop with a clear message if the lobbies table is from the old version."""
     widen_lobby_slots()              # lobbies hold up to LOBBY_MAX_QUESTIONS questions: upgrades an older database by itself
     with db() as conn:
+        add_duel_mode_column(conn)   # duels.mode (normal / formula)
         add_theme_column(conn)       # the colour theme column is added here by itself, no init_db.py needed
         add_avatar_schema(conn)      # so are the profile picture columns and table
         add_guest_schema(conn)       # and the no-login challenge link tables + users.is_guest
         add_notebooks_schema(conn)   # so are the named notebooks
-        conn.execute(BOT_XP_SQL)     # so is the table that records bot-match XP
+        add_doubles_schema(conn)     # and the doubles (2v2) tables
+        conn.execute(BOT_XP_SQL)     # (old: bot matches used to pay XP; nothing writes to it any more)
+        conn.execute(BOT_ELO_SQL)    # the table that records each bot match's rating change
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_bot_elo_user ON bot_elo(username, finished_at)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_bot_xp_user ON bot_xp(username, finished_at)")
         conn.execute(PRACTICE_XP_SQL)  # and the one that records solo-practice XP
         conn.execute("CREATE INDEX IF NOT EXISTS idx_practice_xp_user "
@@ -987,6 +1108,1218 @@ def special_duels():
     return render_template("special_duels.html", username=session["username"])
 
 
+@app.route("/duel/special/formula")
+@login_required
+def formula_rapid():
+    """Formula rapid fire setup page (Special duels)."""
+    with db() as conn:
+        goal = goal_info(conn, session["username"])
+    return render_template("formula_rapid.html", username=session["username"], goal=goal)
+
+
+@app.route("/duel/special/doubles")
+@login_required
+def doubles():
+    """Doubles setup page (Special duels): 2v2 team duels. Play with a teammate (you queue together as a pair),
+    or queue alone: the site pairs you with a teammate and a team to face."""
+    return render_template("doubles.html", username=session["username"])
+
+
+# ---------------------------------------------------------------- doubles (2v2)
+# Flow:  doubles page -> [queue alone]  or  [invite a teammate -> they accept -> the two of you queue as a pair]
+#        -> waiting page (polls) -> four players found -> random teams -> the match page (a Socket.IO room)
+# Matching (same subject + syllabus):  pair + pair  |  pair + two players alone  |  four players alone (random teams).
+# The number of questions (MIN_QUESTIONS to MAX_QUESTIONS) is drawn only once the four players are found.
+# Answering: each teammate picks an option (their pick shows YELLOW to their own team only). Same option = the
+# team's answer is locked. Different options = both stay yellow for a moment, then reset, and they pick again.
+# Points work like a 1v1 duel: the first team to lock a correct answer gets the point; a wrong locked answer
+# gives the other team WRONG_ANSWER_LOCKOUT_SECONDS to solve; both teams wrong = no point.
+def doubles_names(conn, queue_id):
+    return [r["username"] for r in conn.execute(
+        "SELECT username FROM doubles_queue_members WHERE queue_id = ? ORDER BY username", (queue_id,))]
+
+
+def in_doubles(conn, username):
+    """True while this player is in a running doubles match (a player who stopped sending heartbeats doesn't count)."""
+    return conn.execute(
+        """SELECT 1 FROM doubles_players p JOIN doubles_matches m ON m.id = p.match_id
+            WHERE p.username = ? AND m.status = 'playing' AND p.seen > ? LIMIT 1""",
+        (username, time.time() - FORFEIT_SECONDS)).fetchone() is not None
+
+
+def doubles_cancel_queue_of(conn, user, note="left"):
+    """Every search this player is in stops (a pair's search stops for both)."""
+    conn.execute("""UPDATE doubles_queue SET status = 'cancelled', note = ?
+                     WHERE status = 'waiting' AND id IN (SELECT queue_id FROM doubles_queue_members WHERE username = ?)""",
+                 (note, user))
+
+
+def doubles_cancel_invites_from(conn, user, now):
+    conn.execute("UPDATE doubles_invites SET status = 'cancelled', responded_at = ? "
+                 "WHERE from_user = ? AND status = 'pending'", (now, user))
+
+
+def doubles_free_player(conn, user, now):
+    """This player is about to search / play doubles: drop their other searches, invites and waiting 1v1 lobby."""
+    doubles_cancel_queue_of(conn, user)
+    doubles_cancel_invites_from(conn, user, now)
+    conn.execute("DELETE FROM lobbies WHERE host_id = ? AND status = 'waiting'", (user,))
+    cancel_invites_from(conn, user)
+
+
+def doubles_enqueue(conn, subject, syllabus, users, now):
+    cur = conn.execute("INSERT INTO doubles_queue (subject, syllabus, size, created_at) VALUES (?, ?, ?, ?)",
+                       (subject, syllabus, len(users), now))
+    for u in users:
+        conn.execute("INSERT INTO doubles_queue_members (queue_id, username, seen) VALUES (?, ?, ?)",
+                     (cur.lastrowid, u, now))
+    conn.execute("DELETE FROM doubles_queue WHERE status != 'waiting' AND created_at < ?", (now - 86400,))
+    conn.execute("DELETE FROM doubles_queue_members WHERE queue_id NOT IN (SELECT id FROM doubles_queue)")
+    conn.execute("DELETE FROM doubles_chat WHERE created_at < ?", (now - 86400,))
+    conn.execute("DELETE FROM doubles_reactions WHERE created_at < ?", (now - 86400,))
+    return cur.lastrowid
+
+
+def doubles_make_match(conn, subject, syllabus, team_a, team_b, queue_ids):
+    """Four players are found: draw the question count (3 to 5), pick the questions, make the match.
+    Returns the match code, or None if somebody else took one of these searches first."""
+    now = time.time()
+    amount = random_question_count()                       # MIN_QUESTIONS to MAX_QUESTIONS, drawn only now
+    picked = pick_question_ids(conn, subject, amount, syllabus)
+    amount = min(amount, len(picked))
+    if amount < MIN_QUESTIONS:                             # a small question bank: nobody can play this choice yet
+        for qid in queue_ids:
+            conn.execute("UPDATE doubles_queue SET status = 'cancelled', note = 'noq' WHERE id = ? AND status = 'waiting'", (qid,))
+        return None
+    code = None
+    for _ in range(30):
+        c = secrets.token_hex(3)
+        if conn.execute("SELECT 1 FROM doubles_matches WHERE code = ?", (c,)).fetchone() is None:
+            code = c
+            break
+    if code is None:
+        return None
+    for qid in queue_ids:                                  # ONE conditional UPDATE per search: only one request wins
+        cur = conn.execute("UPDATE doubles_queue SET status = 'matched', match_code = ? "
+                           "WHERE id = ? AND status = 'waiting'", (code, qid))
+        if cur.rowcount != 1:                              # (cannot normally happen: this connection holds the write lock)
+            conn.execute("UPDATE doubles_queue SET status = 'waiting', match_code = NULL WHERE match_code = ?", (code,))
+            return None
+    cur = conn.execute(
+        """INSERT INTO doubles_matches (code, subject, syllabus, num_questions, question_ids, q_started, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (code, subject, syllabus, amount, json.dumps(picked[:amount]), now + DOUBLES_COUNTDOWN_SECONDS, now))
+    mid = cur.lastrowid
+    for team, names in (("A", team_a), ("B", team_b)):
+        for u in names:
+            conn.execute("INSERT INTO doubles_players (match_id, username, team, seen) VALUES (?, ?, ?, ?)",
+                         (mid, u, team, now))
+            conn.execute("DELETE FROM lobbies WHERE host_id = ? AND status = 'waiting'", (u,))
+            cancel_invites_from(conn, u)
+            doubles_cancel_invites_from(conn, u, now)
+    return code
+
+
+def doubles_try_match(conn, subject, syllabus):
+    """Look at everybody waiting for this subject + syllabus and make a match if four players are there.
+    Called when somebody joins the queue and on every poll of a waiting page. Returns the match code or None."""
+    now = time.time()
+    # the first statement is a write: from here on this connection owns the database, so the rest is one safe step
+    conn.execute("""UPDATE doubles_queue SET status = 'cancelled', note = 'stale'
+                     WHERE status = 'waiting' AND id IN (SELECT queue_id FROM doubles_queue_members WHERE seen < ?)""",
+                 (now - DOUBLES_QUEUE_FRESH,))
+    entries = conn.execute("SELECT id, size FROM doubles_queue WHERE status = 'waiting' AND subject = ? "
+                           "AND syllabus = ? ORDER BY id", (subject, syllabus)).fetchall()
+    pairs = [e for e in entries if e["size"] == 2]
+    solos = [e for e in entries if e["size"] == 1]
+    if len(pairs) >= 2:                                    # two pairs: each pair is a team
+        used = pairs[:2]
+        team_a, team_b = doubles_names(conn, used[0]["id"]), doubles_names(conn, used[1]["id"])
+    elif len(pairs) == 1 and len(solos) >= 2:              # a pair keeps together; two players alone are the other team
+        used = [pairs[0], solos[0], solos[1]]
+        team_a = doubles_names(conn, pairs[0]["id"])
+        team_b = doubles_names(conn, solos[0]["id"]) + doubles_names(conn, solos[1]["id"])
+    elif len(solos) >= 4:                                  # four players alone: shuffled into two random teams
+        used = solos[:4]
+        people = [doubles_names(conn, e["id"])[0] for e in used]
+        random.shuffle(people)
+        team_a, team_b = people[:2], people[2:]
+    else:
+        return None
+    if random.random() < 0.5:                              # which side is "A" is random too
+        team_a, team_b = team_b, team_a
+    return doubles_make_match(conn, subject, syllabus, team_a, team_b, [e["id"] for e in used])
+
+
+@app.route("/api/doubles/queue", methods=["POST"])
+@login_required
+def doubles_queue():
+    """Queue for a team match ALONE. JSON: subject, syllabus. Answers {url: the waiting page}.
+    (Two friends queue together through a teammate invite: see doubles_accept.)"""
+    if not csrf_ok():
+        return jsonify(error="Please reload the page and try again."), 400
+    data = request.get_json(silent=True) or {}
+    subject, syllabus = data.get("subject"), data.get("syllabus", DEFAULT_SYLLABUS)
+    if subject not in SUBJECTS or syllabus not in SYLLABI:
+        return jsonify(error="Pick a subject and a class."), 400
+    me, now = session["username"], time.time()
+    with db() as conn:
+        if in_duel(conn, me):
+            return jsonify(error="Finish your current duel first."), 409
+        doubles_free_player(conn, me, now)
+        qid = doubles_enqueue(conn, subject, syllabus, [me], now)
+        doubles_try_match(conn, subject, syllabus)
+    return jsonify(url=url_for("doubles_queue_wait", qid=qid))
+
+
+@app.route("/duel/special/doubles/queue/<int:qid>")
+@login_required
+def doubles_queue_wait(qid):
+    me = session["username"]
+    with db() as conn:
+        q = conn.execute("SELECT * FROM doubles_queue WHERE id = ?", (qid,)).fetchone()
+        if q is None or me not in doubles_names(conn, qid):
+            abort(404)
+        if q["status"] == "matched":
+            return redirect(url_for("doubles_duel", code=q["match_code"]))
+        mates = [n for n in doubles_names(conn, qid) if n != me]
+    return render_template("doubles_wait.html", username=me, kind="queue", subject=q["subject"], syllabus=q["syllabus"],
+                           mate=mates[0] if mates else None, poll_url=url_for("doubles_queue_status", qid=qid),
+                           cancel_url=url_for("doubles_queue_cancel", qid=qid), back_url=url_for("doubles"))
+
+
+NOTE_TEXT = {"noq": "There aren't enough questions for this choice yet. Try another subject or class.",
+             "stale": "The search stopped because this page was closed for a while.",
+             "cancelled": "The search was cancelled.", "left": "The search was cancelled."}
+
+
+@app.route("/api/doubles/queue/<int:qid>")
+@login_required
+def doubles_queue_status(qid):
+    """What the waiting page polls (about every 2 s). It also counts as 'I am still here' and tries to make the match."""
+    me, now = session["username"], time.time()
+    with db() as conn:
+        q = conn.execute("SELECT * FROM doubles_queue WHERE id = ?", (qid,)).fetchone()
+        if q is None or me not in doubles_names(conn, qid):
+            abort(404)
+        if q["status"] == "waiting":
+            conn.execute("UPDATE doubles_queue_members SET seen = ? WHERE queue_id = ? AND username = ?", (now, qid, me))
+            doubles_try_match(conn, q["subject"], q["syllabus"])
+            q = conn.execute("SELECT * FROM doubles_queue WHERE id = ?", (qid,)).fetchone()
+        if q["status"] == "matched":
+            return no_store(jsonify(status="redirect", url=url_for("doubles_duel", code=q["match_code"])))
+        if q["status"] == "cancelled":
+            return no_store(jsonify(status="closed", text=NOTE_TEXT.get(q["note"] or "", "The search was cancelled.")))
+        pool = conn.execute("SELECT size, COUNT(*) AS n FROM doubles_queue WHERE status = 'waiting' AND subject = ? "
+                            "AND syllabus = ? GROUP BY size", (q["subject"], q["syllabus"])).fetchall()
+        pairs = sum(r["n"] for r in pool if r["size"] == 2)
+        solos = sum(r["n"] for r in pool if r["size"] == 1)
+        elsewhere = conn.execute(
+            """SELECT COUNT(*) FROM doubles_queue_members m JOIN doubles_queue x ON x.id = m.queue_id
+                WHERE x.status = 'waiting' AND NOT (x.subject = ? AND x.syllabus = ?)""",
+            (q["subject"], q["syllabus"])).fetchone()[0]
+    return no_store(jsonify(status="waiting", waited=int(now - q["created_at"]), searching=pairs * 2 + solos,
+                            pairs=pairs, solos=solos, elsewhere=elsewhere, pair=q["size"] == 2))
+
+
+@app.route("/api/doubles/queue/<int:qid>/cancel", methods=["POST"])
+@login_required
+def doubles_queue_cancel(qid):
+    if not csrf_ok():
+        return jsonify(error="bad csrf token"), 400
+    me = session["username"]
+    with db() as conn:
+        if me not in doubles_names(conn, qid):
+            abort(404)
+        conn.execute("UPDATE doubles_queue SET status = 'cancelled', note = 'cancelled' WHERE id = ? AND status = 'waiting'", (qid,))
+    return jsonify(result="cancelled", url=url_for("doubles"))
+
+
+# ---- teammate invites ("Play with a teammate")
+def doubles_settle_invite(conn, inv, now):
+    """A pending invite that ran out of time (or whose sender left the waiting page) stops counting. Returns its status."""
+    if inv["status"] == "pending":
+        new = ("expired" if inv["expires_at"] <= now
+               else "cancelled" if now - inv["from_seen"] > DOUBLES_INVITE_FRESH else None)
+        if new:
+            conn.execute("UPDATE doubles_invites SET status = ?, responded_at = ? WHERE id = ? AND status = 'pending'",
+                         (new, now, inv["id"]))
+    return conn.execute("SELECT status FROM doubles_invites WHERE id = ?", (inv["id"],)).fetchone()["status"]
+
+
+@app.route("/api/doubles/invite", methods=["POST"])
+@login_required
+def doubles_invite():
+    """Invite a teammate. JSON: to, subject, syllabus. The invite shows in their invite popup; when they accept,
+    the two of you queue together as a PAIR. Answers {url: the waiting page}."""
+    if not csrf_ok():
+        return jsonify(error="Please reload the page and try again."), 400
+    data = request.get_json(silent=True) or {}
+    to, subject, syllabus = data.get("to"), data.get("subject"), data.get("syllabus", DEFAULT_SYLLABUS)
+    me, now = session["username"], time.time()
+    if not isinstance(to, str) or subject not in SUBJECTS or syllabus not in SYLLABI:
+        return jsonify(error="Pick a player, a subject and a class."), 400
+    if to == me:
+        return jsonify(error="You can't team up with yourself."), 400
+    with db() as conn:
+        if conn.execute("SELECT 1 FROM users WHERE username = ? AND banned = 0 AND is_bot = 0 AND is_guest = 0",
+                        (to,)).fetchone() is None:
+            return jsonify(error="That player doesn't exist."), 404
+        last = conn.execute("SELECT MAX(created_at) FROM doubles_invites WHERE from_user = ?", (me,)).fetchone()[0]
+        if last is not None and now - last < INVITE_COOLDOWN_SECONDS:
+            return jsonify(error="Wait a moment before sending another invite."), 409
+        if in_duel(conn, me):
+            return jsonify(error="Finish your current duel first."), 409
+        if in_duel(conn, to):
+            return jsonify(error=f"{to} is in a duel right now. Try again in a minute."), 409
+        doubles_free_player(conn, me, now)
+        cur = conn.execute(
+            """INSERT INTO doubles_invites (from_user, to_user, subject, syllabus, from_seen, created_at, expires_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""", (me, to, subject, syllabus, now, now, now + INVITE_SECONDS))
+        iid = cur.lastrowid
+        conn.execute("DELETE FROM doubles_invites WHERE status != 'pending' AND responded_at < ?",
+                     (now - INVITE_KEEP_DAYS * 86400,))
+    return jsonify(url=url_for("doubles_invite_wait", invite_id=iid))
+
+
+@app.route("/duel/special/doubles/invite/<int:invite_id>")
+@login_required
+def doubles_invite_wait(invite_id):
+    me = session["username"]
+    with db() as conn:
+        inv = conn.execute("SELECT * FROM doubles_invites WHERE id = ? AND from_user = ?", (invite_id, me)).fetchone()
+        if inv is None:
+            abort(404)
+        if inv["status"] == "accepted" and inv["queue_id"]:
+            return redirect(url_for("doubles_queue_wait", qid=inv["queue_id"]))
+    return render_template("doubles_wait.html", username=me, kind="invite", subject=inv["subject"], syllabus=inv["syllabus"],
+                           mate=inv["to_user"], poll_url=url_for("doubles_invite_status", invite_id=invite_id),
+                           cancel_url=url_for("doubles_invite_cancel", invite_id=invite_id), back_url=url_for("doubles"))
+
+
+@app.route("/api/doubles/invite/<int:invite_id>/status")
+@login_required
+def doubles_invite_status(invite_id):
+    me, now = session["username"], time.time()
+    with db() as conn:
+        inv = conn.execute("SELECT * FROM doubles_invites WHERE id = ? AND from_user = ?", (invite_id, me)).fetchone()
+        if inv is None:
+            abort(404)
+        if inv["status"] == "pending":
+            conn.execute("UPDATE doubles_invites SET from_seen = ? WHERE id = ? AND status = 'pending'", (now, invite_id))
+            inv = conn.execute("SELECT * FROM doubles_invites WHERE id = ?", (invite_id,)).fetchone()
+        status = doubles_settle_invite(conn, inv, now)
+        inv = conn.execute("SELECT * FROM doubles_invites WHERE id = ?", (invite_id,)).fetchone()
+    if status == "pending":
+        return no_store(jsonify(status="waiting", seconds_left=max(0, math.ceil(inv["expires_at"] - now))))
+    if status == "accepted" and inv["queue_id"]:
+        return no_store(jsonify(status="redirect", url=url_for("doubles_queue_wait", qid=inv["queue_id"])))
+    text = {"declined": f"{inv['to_user']} declined the invite.", "expired": f"{inv['to_user']} didn't respond.",
+            "cancelled": "The invite was cancelled."}.get(status, "The invite is closed.")
+    return no_store(jsonify(status="closed", text=text))
+
+
+@app.route("/api/doubles/invite/<int:invite_id>/cancel", methods=["POST"])
+@login_required
+def doubles_invite_cancel(invite_id):
+    if not csrf_ok():
+        return jsonify(error="bad csrf token"), 400
+    with db() as conn:
+        conn.execute("UPDATE doubles_invites SET status = 'cancelled', responded_at = ? "
+                     "WHERE id = ? AND from_user = ? AND status = 'pending'", (time.time(), invite_id, session["username"]))
+    return jsonify(result="cancelled", url=url_for("doubles"))
+
+
+def doubles_accept(did):
+    """The invited player pressed Accept in the popup (invite_accept hands doubles invites here).
+    The two of them go into the queue together as a pair."""
+    me, now = session["username"], time.time()
+    with db() as conn:
+        inv = conn.execute("SELECT * FROM doubles_invites WHERE id = ? AND to_user = ?", (did, me)).fetchone()
+        if inv is None:
+            return jsonify(error="not found"), 404
+        if inv["status"] == "pending" and in_duel(conn, me):
+            return jsonify(result="busy")
+        status = doubles_settle_invite(conn, inv, now)
+        if status != "pending":
+            return jsonify(result="gone", reason=status)
+        cur = conn.execute("UPDATE doubles_invites SET status = 'accepted', responded_at = ? "
+                           "WHERE id = ? AND status = 'pending' AND expires_at > ?", (now, did, now))
+        if cur.rowcount != 1:
+            return jsonify(result="gone", reason="cancelled")
+        doubles_free_player(conn, me, now)               # (does not touch the invite just accepted: it is not pending)
+        qid = doubles_enqueue(conn, inv["subject"], inv["syllabus"], [inv["from_user"], me], now)
+        conn.execute("UPDATE doubles_invites SET queue_id = ? WHERE id = ?", (qid, did))
+        doubles_try_match(conn, inv["subject"], inv["syllabus"])
+        return jsonify(result="accepted", url=url_for("doubles_queue_wait", qid=qid))
+
+
+def doubles_decline(did):
+    me, now = session["username"], time.time()
+    with db() as conn:
+        inv = conn.execute("SELECT * FROM doubles_invites WHERE id = ? AND to_user = ?", (did, me)).fetchone()
+        if inv is None:
+            return jsonify(error="not found"), 404
+        cur = conn.execute("UPDATE doubles_invites SET status = 'declined', responded_at = ? "
+                           "WHERE id = ? AND status = 'pending' AND expires_at > ?", (now, did, now))
+        if cur.rowcount != 1:
+            return jsonify(result="gone", reason=doubles_settle_invite(conn, inv, now))
+        return jsonify(result="declined")
+
+
+# ---- the match
+def my_doubles(conn, code):
+    """(match row, my name, my team). 404 unless the logged-in player is one of its four players."""
+    d = conn.execute("SELECT * FROM doubles_matches WHERE code = ?", (code,)).fetchone()
+    me = session["username"]
+    p = (conn.execute("SELECT team FROM doubles_players WHERE match_id = ? AND username = ?", (d["id"], me)).fetchone()
+         if d is not None else None)
+    if d is None or p is None:
+        abort(404)
+    return d, me, p["team"]
+
+
+def doubles_touch(conn, match_id, user, now=None, min_interval=0):
+    """Heartbeat: this player is still here."""
+    now = time.time() if now is None else now
+    conn.execute("UPDATE doubles_players SET seen = ? WHERE match_id = ? AND username = ? AND seen <= ?",
+                 (now, match_id, user, now - min_interval))
+
+
+def doubles_q_id(d, n):
+    ids = json.loads(d["question_ids"])
+    return ids[n - 1] if 1 <= n <= len(ids) else None
+
+
+def doubles_scores(conn, d):
+    """(points of team A, points of team B). The first team to lock a correct answer owns the question."""
+    seen, a, b = set(), 0, 0
+    for r in conn.execute("SELECT q_no, team FROM doubles_team_q WHERE match_id = ? AND is_correct = 1 "
+                          "ORDER BY q_no, locked_at, rowid", (d["id"],)):
+        if r["q_no"] in seen:
+            continue
+        seen.add(r["q_no"])
+        a += r["team"] == "A"
+        b += r["team"] == "B"
+    for r in conn.execute("SELECT DISTINCT q_no, point_team FROM doubles_away WHERE match_id = ? AND point_team IS NOT NULL",
+                          (d["id"],)):                                  # the other team left the tab: this team gets the point
+        if r["q_no"] in seen:
+            continue
+        seen.add(r["q_no"])
+        a += r["point_team"] == "A"
+        b += r["point_team"] == "B"
+    return a, b
+
+
+def doubles_q_winner(conn, match_id, q_no):
+    r = conn.execute("SELECT team FROM doubles_team_q WHERE match_id = ? AND q_no = ? AND is_correct = 1 "
+                     "ORDER BY locked_at, rowid LIMIT 1", (match_id, q_no)).fetchone()
+    if r:
+        return r["team"]
+    r = conn.execute("SELECT point_team FROM doubles_away WHERE match_id = ? AND q_no = ? AND point_team IS NOT NULL LIMIT 1",
+                     (match_id, q_no)).fetchone()                       # won because the other team left the tab
+    return r["point_team"] if r else None
+
+
+def doubles_lock(conn, d, n, team, choice, now):
+    """The team's answer for question n is final. True only for the request that really locked it."""
+    correct = conn.execute("SELECT correct_option FROM questions WHERE id = ?", (doubles_q_id(d, n),)).fetchone()["correct_option"]
+    conn.execute("INSERT OR IGNORE INTO doubles_team_q (match_id, q_no, team) VALUES (?, ?, ?)", (d["id"], n, team))
+    cur = conn.execute("UPDATE doubles_team_q SET choice = ?, is_correct = ?, locked_at = ?, mismatch_at = NULL "
+                       "WHERE match_id = ? AND q_no = ? AND team = ? AND choice IS NULL",
+                       (choice, int(choice == correct), now, d["id"], n, team))
+    return cur.rowcount == 1
+
+
+def doubles_settle_teams(conn, d, now):
+    """Two clock-driven team jobs for the open question: (1) teammates who disagreed: once the yellow flash is over,
+    reset both picks; (2) a teammate who is gone: the one still here answers for the team (their pick locks).
+    True if anything changed."""
+    n, changed = d["cur_q"], False
+    players = conn.execute("SELECT username, team, seen FROM doubles_players WHERE match_id = ?", (d["id"],)).fetchall()
+    for team in DOUBLES_TEAMS:
+        members = [p for p in players if p["team"] == team]
+        names = [p["username"] for p in members]
+        row = conn.execute("SELECT * FROM doubles_team_q WHERE match_id = ? AND q_no = ? AND team = ?",
+                           (d["id"], n, team)).fetchone()
+        if row is not None and row["choice"] is not None:
+            continue                                                     # already locked
+        if row is not None and row["mismatch_at"] is not None:
+            if now >= row["mismatch_at"] + DOUBLES_MISMATCH_SECONDS:
+                conn.execute("DELETE FROM doubles_picks WHERE match_id = ? AND q_no = ? AND username IN (%s)"
+                             % ",".join("?" * len(names)), [d["id"], n, *names])
+                conn.execute("UPDATE doubles_team_q SET mismatch_at = NULL WHERE match_id = ? AND q_no = ? AND team = ?",
+                             (d["id"], n, team))
+                changed = True
+            continue
+        alive = [p["username"] for p in members if now - p["seen"] <= DOUBLES_GONE_SECONDS]
+        if len(members) == 2 and len(alive) == 1 and now >= d["q_started"] + QUESTION_LOCK_SECONDS:
+            pk = conn.execute("SELECT choice FROM doubles_picks WHERE match_id = ? AND q_no = ? AND username = ?",
+                              (d["id"], n, alive[0])).fetchone()
+            if pk is not None and doubles_lock(conn, d, n, team, pk["choice"], now):
+                changed = True
+    return changed
+
+
+def doubles_set_away(conn, match_id, user, away):
+    """Remember that this player's tab is hidden (away=True) or visible again (same job as set_away for 1v1).
+    A repeated 'away' report keeps the ORIGINAL time, so the clock isn't reset."""
+    if away:
+        conn.execute("UPDATE doubles_players SET away_since = ? WHERE match_id = ? AND username = ? AND away_since IS NULL",
+                     (time.time(), match_id, user))
+    else:
+        conn.execute("UPDATE doubles_players SET away_since = NULL WHERE match_id = ? AND username = ? AND away_since IS NOT NULL",
+                     (match_id, user))
+
+
+def doubles_away_losers(conn, d, now):
+    """[(username, team)] of players who have had their tab hidden for AWAY_SECONDS during the open question while
+    their team has not locked its answer yet. ONE such player is enough: the whole team loses the question. Time before
+    the question opened (countdown, reveal pause) is not counted. Nothing happens once a team already got it right
+    (the question is over by itself)."""
+    n = d["cur_q"]
+    locks = conn.execute("SELECT team, is_correct FROM doubles_team_q WHERE match_id = ? AND q_no = ? AND choice IS NOT NULL",
+                         (d["id"], n)).fetchall()
+    if any(l["is_correct"] for l in locks):
+        return []
+    locked = {l["team"] for l in locks}
+    out = []
+    for p in conn.execute("SELECT username, team, away_since FROM doubles_players WHERE match_id = ?", (d["id"],)):
+        since = p["away_since"]
+        if since is None or p["team"] in locked or now - max(since, d["q_started"]) < AWAY_SECONDS:
+            continue
+        out.append((p["username"], p["team"]))
+    return out
+
+
+def apply_doubles_away_penalty(conn, d, losers, now):
+    """The question ends at once. The team with MORE players still in the tab gets the point: one away on a team
+    (one still in) beats both away; a hidden player on each team is a tie, so nobody gets it. A team that already
+    locked its answer counts as fully in the tab, and a point never goes to a team that locked a wrong answer.
+    Everybody hidden on a team that had not answered is written down (the XP / Elo penalty and the result page use it).
+    Every step is conditional, so it only happens once."""
+    n, code = d["cur_q"], d["code"]
+    players = conn.execute("SELECT username, team, away_since FROM doubles_players WHERE match_id = ?", (d["id"],)).fetchall()
+    locked = {r["team"] for r in conn.execute("SELECT team FROM doubles_team_q WHERE match_id = ? AND q_no = ? "
+                                              "AND choice IS NOT NULL", (d["id"], n))}
+    away = [p for p in players if p["away_since"] is not None and p["team"] not in locked]
+    in_tab = {t: sum(1 for p in players if p["team"] == t) - (0 if t in locked else sum(1 for p in away if p["team"] == t))
+              for t in DOUBLES_TEAMS}
+    point_team = None
+    if in_tab["A"] != in_tab["B"]:
+        better = "A" if in_tab["A"] > in_tab["B"] else "B"
+        if better not in locked:
+            point_team = better
+    cur = conn.execute("UPDATE doubles_matches SET q_ended = ? WHERE code = ? AND cur_q = ? AND q_ended IS NULL",
+                       (now, code, n))
+    if cur.rowcount == 1:                               # only the request that ended it logs who left
+        for p in away:
+            conn.execute("INSERT OR IGNORE INTO doubles_away (match_id, q_no, username, team, point_team) "
+                         "VALUES (?, ?, ?, ?, ?)", (d["id"], n, p["username"], p["team"], point_team))
+
+
+def doubles_away_loss_of(conn, match_id, q_no, my_team):
+    """None, or {"mine": [names on my team who left], "theirs": [names on the other team who left]}: who made their team
+    lose question q_no by leaving the tab."""
+    rows = conn.execute("SELECT username, team FROM doubles_away WHERE match_id = ? AND q_no = ? ORDER BY username",
+                        (match_id, q_no)).fetchall()
+    if not rows:
+        return None
+    return {"mine": [r["username"] for r in rows if r["team"] == my_team],
+            "theirs": [r["username"] for r in rows if r["team"] != my_team]}
+
+
+def doubles_away_note(conn, match_id, q_no, my_team):
+    """'Left the tab: you, mate, rival' text for one question of the result page ('' when nobody did)."""
+    loss = doubles_away_loss_of(conn, match_id, q_no, my_team)
+    if not loss:
+        return ""
+    me = session.get("username")
+    names = [("you" if u == me else u) for u in loss["mine"]] + loss["theirs"]
+    return "Left tab: " + ", ".join(names)
+
+
+def doubles_repeat_count(conn, user, opponents, match_id, now):
+    """The repeat-opponent guard for doubles. Looks at the doubles matches finished in the last REPEAT_WINDOW_HOURS
+    hours (not this one) in which `user` played AGAINST each of `opponents`, and returns the LOWEST of those counts:
+    the guard only bites when BOTH opponents are repeats (one new face in the other team means a fresh match-up)."""
+    counts = []
+    for opp in opponents:
+        n = conn.execute(
+            """SELECT COUNT(*) FROM doubles_players a
+                 JOIN doubles_players b ON b.match_id = a.match_id AND b.team != a.team
+                 JOIN doubles_matches m ON m.id = a.match_id
+                WHERE a.username = ? AND b.username = ? AND m.status = 'finished' AND m.id != ?
+                  AND m.finished_at > ?""",
+            (user, opp, match_id, now - REPEAT_WINDOW_HOURS * 3600)).fetchone()[0]
+        counts.append(n)
+    return min(counts) if counts else 0
+
+
+def apply_doubles_elo(conn, d, winner, reason, players, factors, correct, away_won, away_n):
+    """Doubles Elo: every player's rating (in the match's subject) moves by their own team's result.
+
+      expected = 1 / (1 + 10 ** ((other team's average - your team's average) / 400))
+      change   = K * factor * (result - expected)       result: win 1, draw 0.5, loss 0
+
+    K is ELO_K_NEW / ELO_K like a normal duel; `factor` is the player's repeat-opponent factor (0 = no change). A gain is
+    stretched by ELO_GAIN_MULT, shrunk when some of the team's points were won because the other team left the tab
+    (those count AWAY_WIN_SHARE), and capped at DOUBLES_ELO_MAX_GAIN; a loss is capped at DOUBLES_ELO_MAX_LOSS.
+    THEN every question a player left the tab on takes DOUBLES_AWAY_ELO_PENALTY off them (no cap, not for the factor),
+    and a rating never drops below ELO_FLOOR. Cases: a forfeit win/loss rates like a win/loss; nobody finishing (no
+    winner and not completed) rates nothing, so only the tab penalty can still apply; a draw moves the underdog team up
+    and the favourite team down a little. Doubles does NOT count as a rated duel (`games` stays as it is, like a bot
+    match), so only 1v1 duels place a player on the ladder.
+    Returns {username: (rating before, rating after)} (empty when nothing is rated)."""
+    rated = not (winner is None and reason != "completed")
+    if not rated and not any(away_n.get(p["username"]) for p in players):
+        return {}
+    subject = d["subject"]
+    rating = {p["username"]: get_rating(conn, p["username"], subject) for p in players}      # (rating, games)
+    team_users = {t: [p["username"] for p in players if p["team"] == t] for t in DOUBLES_TEAMS}
+    if not all(team_users.values()):
+        return {}
+    avg = {t: sum(rating[u][0] for u in us) / len(us) for t, us in team_users.items()}
+    out = {}
+    for t in DOUBLES_TEAMS:
+        other = "B" if t == "A" else "A"
+        expected = 1 / (1 + 10 ** ((avg[other] - avg[t]) / 400))
+        result = 0.5 if winner is None else (1.0 if winner == t else 0.0)
+        pts = correct[t] + away_won[t]
+        scale = (correct[t] + AWAY_WIN_SHARE * away_won[t]) / pts if pts else 1.0      # points won by the other team leaving count less
+        for u in team_users[t]:
+            old, games = rating[u]
+            if not rated and not away_n.get(u):
+                continue
+            delta = 0
+            if rated:
+                k = (ELO_K_NEW if games < ELO_PROVISIONAL else ELO_K) * factors.get(u, 1.0)
+                change = k * (result - expected)
+                if change > 0:
+                    delta = min(DOUBLES_ELO_MAX_GAIN, math.floor(change * ELO_GAIN_MULT * scale + 0.5))
+                else:
+                    delta = -min(DOUBLES_ELO_MAX_LOSS, math.floor(-change + 0.5))
+            delta -= DOUBLES_AWAY_ELO_PENALTY * away_n.get(u, 0)
+            new = max(ELO_FLOOR, old + delta)
+            if new != old:
+                conn.execute("INSERT INTO ratings (username, subject, rating, games) VALUES (?, ?, ?, ?) "
+                             "ON CONFLICT (username, subject) DO UPDATE SET rating = excluded.rating",
+                             (u, subject, new, games))
+            out[u] = (old, new)
+    return out
+
+
+def on_doubles_finished(conn, d, winner, reason):
+    """Once per match, in the transaction that finished it: XP for the four players (win / draw bonus + XP for every
+    question their TEAM answered right, a question won because the other team left the tab counting AWAY_WIN_SHARE, all
+    times DOUBLES_XP_SHARE and each player's repeat-opponent factor), then DOUBLES_AWAY_XP_PENALTY off for every question
+    that player left the tab on (the result can be below 0), the Elo change (apply_doubles_elo), the daily goal, the streak."""
+    correct = {"A": 0, "B": 0}
+    for r in conn.execute("SELECT team, COUNT(*) AS n FROM doubles_team_q WHERE match_id = ? AND is_correct = 1 "
+                          "GROUP BY team", (d["id"],)):
+        correct[r["team"]] = r["n"]
+    away_won = {"A": 0, "B": 0}                             # questions a team won because the other team left the tab
+    for r in conn.execute("SELECT point_team, COUNT(DISTINCT q_no) AS n FROM doubles_away "
+                          "WHERE match_id = ? AND point_team IS NOT NULL GROUP BY point_team", (d["id"],)):
+        away_won[r["point_team"]] = r["n"]
+    away_n = {r["username"]: r["n"] for r in conn.execute(
+        "SELECT username, COUNT(*) AS n FROM doubles_away WHERE match_id = ? GROUP BY username", (d["id"],))}
+    players = conn.execute("SELECT username, team FROM doubles_players WHERE match_id = ?", (d["id"],)).fetchall()
+    now = time.time()
+    factors = {}
+    for p in players:                                       # counted before this match: it is already 'finished' but excluded by id
+        opps = [o["username"] for o in players if o["team"] != p["team"]]
+        factors[p["username"]] = repeat_factor(doubles_repeat_count(conn, p["username"], opps, d["id"], now))
+    elo = apply_doubles_elo(conn, d, winner, reason, players, factors, correct, away_won, away_n)
+    for p in players:
+        user, team = p["username"], p["team"]
+        base = XP_WIN if winner == team else XP_DRAW if (winner is None and reason == "completed") else 0
+        worth = correct[team] + AWAY_WIN_SHARE * away_won[team]
+        xp = math.ceil((base + XP_PER_CORRECT * worth) * DOUBLES_XP_SHARE * factors[user] - 1e-9)    # XP always rounds UP
+        xp -= DOUBLES_AWAY_XP_PENALTY * away_n.get(user, 0)                                          # left the tab: -XP per question
+        before, after = elo.get(user, (None, None))
+        conn.execute("UPDATE doubles_players SET correct = ?, xp = ?, elo_before = ?, elo_after = ? "
+                     "WHERE match_id = ? AND username = ?",
+                     (correct[team], xp, before, after, d["id"], user))
+        if xp > 0:
+            add_xp(conn, user, xp)
+        elif xp < 0:
+            deduct_xp(conn, user, -xp)
+    for p in players:                                       # after every row is saved: the goal reads them
+        pay_goal_stages(conn, p["username"], "duel")
+        record_activity(conn, p["username"])
+
+
+def doubles_finish(conn, d, winner, reason):
+    cur = conn.execute("UPDATE doubles_matches SET status = 'finished', winner_team = ?, finish_reason = ?, finished_at = ? "
+                       "WHERE id = ? AND status = 'playing'", (winner, reason, time.time(), d["id"]))
+    if cur.rowcount == 1:                                   # only the request that really finished it runs the hook
+        on_doubles_finished(conn, d, winner, reason)
+
+
+def doubles_advance(conn, code):
+    """Moves a doubles match forward by the clock (same job as advance() for 1v1). Safe to call from everywhere:
+    every step is a conditional UPDATE, so it happens once."""
+    for _ in range(10):
+        now = time.time()
+        d = conn.execute("SELECT * FROM doubles_matches WHERE code = ?", (code,)).fetchone()
+        if d is None or d["status"] != "playing":
+            break
+        players = conn.execute("SELECT username, team, seen FROM doubles_players WHERE match_id = ?", (d["id"],)).fetchall()
+        # 1) a whole team stopped responding: it forfeits
+        gone = [t for t in DOUBLES_TEAMS
+                if all(now - p["seen"] > FORFEIT_SECONDS for p in players if p["team"] == t)]
+        if gone:
+            doubles_finish(conn, d, None if len(gone) == 2 else ("B" if gone[0] == "A" else "A"), "forfeit")
+            continue
+        n = d["cur_q"]
+        if d["q_ended"] is None:                            # 2) the question is open
+            if now < d["q_started"]:
+                break                                       # still counting down
+            losers = doubles_away_losers(conn, d, now)      # a tab hidden too long?
+            if losers:
+                apply_doubles_away_penalty(conn, d, losers, now)
+                continue
+            if doubles_settle_teams(conn, d, now):
+                continue
+            locks = conn.execute("SELECT team, is_correct, locked_at FROM doubles_team_q WHERE match_id = ? AND q_no = ? "
+                                 "AND choice IS NOT NULL ORDER BY locked_at, rowid", (d["id"], n)).fetchall()
+            over = False
+            if any(l["is_correct"] for l in locks):
+                over = True                                 # a team got it right
+            elif len(locks) >= 2:
+                over = True                                 # both teams wrong: no point
+            elif len(locks) == 1 and now >= locks[0]["locked_at"] + WRONG_ANSWER_LOCKOUT_SECONDS:
+                over = True                                 # the other team had its time to solve it
+            if not over:
+                break
+            conn.execute("UPDATE doubles_matches SET q_ended = ? WHERE code = ? AND cur_q = ? AND q_ended IS NULL",
+                         (now, code, n))
+            continue
+        if now < d["q_ended"] + REVEAL_SECONDS:             # 3) the answer is on screen: wait, then move on
+            break
+        if n < d["num_questions"]:
+            conn.execute("UPDATE doubles_matches SET cur_q = cur_q + 1, q_started = ?, q_ended = NULL "
+                         "WHERE code = ? AND cur_q = ? AND q_ended IS NOT NULL", (d["q_ended"] + REVEAL_SECONDS, code, n))
+        else:
+            a, b = doubles_scores(conn, d)
+            doubles_finish(conn, d, "A" if a > b else "B" if b > a else None, "completed")
+    return conn.execute("SELECT * FROM doubles_matches WHERE code = ?", (code,)).fetchone()
+
+
+def doubles_reactions(conn, match_id, now):
+    """The newest reaction of each of the four players, only while it is still fresh (REACTION_SHOW_SECONDS).
+    Everybody in the match gets all of them: the other team sees them too. The id lets the browser show each once."""
+    out = {}
+    for r in conn.execute("SELECT username, id, reaction, created_at FROM doubles_reactions WHERE id IN "
+                          "(SELECT MAX(id) FROM doubles_reactions WHERE match_id = ? GROUP BY username)", (match_id,)):
+        if now - r["created_at"] < REACTION_SHOW_SECONDS:
+            out[r["username"]] = {"id": r["id"], "key": r["reaction"], "age": round(now - r["created_at"], 1)}
+    return out
+
+
+def doubles_state(conn, d, me):
+    """Everything the doubles screen needs for ONE player. Only that player's own team's picks are in it:
+    the other team's selection never leaves the server."""
+    now = time.time()
+    players = conn.execute("SELECT username, team, seen, away_since FROM doubles_players WHERE match_id = ? ORDER BY username",
+                           (d["id"],)).fetchall()
+    my_team = next(p["team"] for p in players if p["username"] == me)
+    mates = [p for p in players if p["team"] == my_team and p["username"] != me]
+    mate = mates[0]["username"] if mates else None
+    opps = [p["username"] for p in players if p["team"] != my_team]
+    n = d["cur_q"]
+    a, b = doubles_scores(conn, d)
+    mine, theirs = (a, b) if my_team == "A" else (b, a)
+    s = {"me": me, "mate": mate, "opps": opps, "my_label": " & ".join([me] + ([mate] if mate else [])),
+         "opp_label": " & ".join(opps), "total": d["num_questions"], "question_no": n, "display_no": n,
+         "my_score": mine, "opp_score": theirs, "has_next": n < d["num_questions"], "mode": "doubles",
+         "lock_seconds": QUESTION_LOCK_SECONDS}
+    if d["status"] != "playing":
+        s["phase"] = d["status"]
+        return s
+    if now < d["q_started"]:
+        s["phase"] = "countdown"
+        s["seconds_to_start"] = d["q_started"] - now
+        return s
+    if d["q_ended"] is None:
+        s["phase"] = "question"
+        s["elapsed"] = max(0.0, now - d["q_started"])
+        s["lock_left"] = max(0.0, d["q_started"] + QUESTION_LOCK_SECONDS - now)
+    else:
+        s["phase"] = "reveal"
+        s["seconds_to_next"] = max(0.0, d["q_ended"] + REVEAL_SECONDS - now)
+    q = conn.execute("SELECT image_path, correct_option FROM questions WHERE id = ?", (doubles_q_id(d, n),)).fetchone()
+    s["reactions"] = doubles_reactions(conn, d["id"], now)         # {username: {id, key, age}}, all four players
+    s["image"] = url_for("static", filename=q["image_path"])
+    row = conn.execute("SELECT * FROM doubles_team_q WHERE match_id = ? AND q_no = ? AND team = ?",
+                       (d["id"], n, my_team)).fetchone()
+    names = [me] + ([mate] if mate else [])
+    picks = {r["username"]: r["choice"] for r in conn.execute(
+        "SELECT username, choice FROM doubles_picks WHERE match_id = ? AND q_no = ? AND username IN (%s)"
+        % ",".join("?" * len(names)), [d["id"], n, *names])}
+    s["my_pick"] = picks.get(me)
+    s["mate_pick"] = picks.get(mate) if mate else None
+    locked = row is not None and row["choice"] is not None
+    s["team_choice"] = row["choice"] if locked else None
+    s["team_correct"] = bool(row["is_correct"]) if locked else None
+    s["mismatch"] = bool(row is not None and not locked and row["mismatch_at"] is not None
+                         and now < row["mismatch_at"] + DOUBLES_MISMATCH_SECONDS)
+    s["mismatches"] = row["mismatches"] if row is not None else 0
+    s["mate_gone"] = bool(mates and now - mates[0]["seen"] > DOUBLES_GONE_SECONDS)
+    if s["phase"] == "question":                                  # who has their tab hidden right now
+        s["mate_away"] = bool(mates and mates[0]["away_since"] is not None)
+        s["opp_away"] = [p["username"] for p in players if p["team"] != my_team and p["away_since"] is not None]
+    else:                                                         # who made their team lose this question by leaving the tab
+        s["away_loss"] = doubles_away_loss_of(conn, d["id"], n, my_team)
+    if s["phase"] == "question":
+        first_wrong = conn.execute(
+            "SELECT team, locked_at FROM doubles_team_q WHERE match_id = ? AND q_no = ? AND choice IS NOT NULL "
+            "AND is_correct = 0 ORDER BY locked_at, rowid LIMIT 1", (d["id"], n)).fetchone()
+        s["lockout_active"] = first_wrong is not None
+        s["my_locked_out"] = first_wrong is not None and first_wrong["team"] == my_team
+        s["lockout_seconds_left"] = (max(0, first_wrong["locked_at"] + WRONG_ANSWER_LOCKOUT_SECONDS - now)
+                                     if first_wrong is not None else 0)
+        s["lockout_seconds"] = WRONG_ANSWER_LOCKOUT_SECONDS
+    else:
+        s["correct_option"] = q["correct_option"]
+        w = doubles_q_winner(conn, d["id"], n)
+        s["q_winner"] = "me" if w == my_team else ("opponent" if w else None)
+    return s
+
+
+@app.route("/doubles/duel/<code>")
+@login_required
+def doubles_duel(code):
+    with db() as conn:
+        d, me, team = my_doubles(conn, code)
+        d = doubles_advance(conn, code)
+        if d["status"] == "finished":
+            return redirect(url_for("doubles_result", code=code))
+        players = conn.execute("SELECT username, team FROM doubles_players WHERE match_id = ? ORDER BY username",
+                               (d["id"],)).fetchall()
+        mine = [me] + [p["username"] for p in players if p["team"] == team and p["username"] != me]
+        opps = [p["username"] for p in players if p["team"] != team]
+        lnames = {r["tier"]: r["name"] for r in conn.execute("SELECT tier, name FROM leagues")}
+        vs_cards = {}
+        for who in mine + opps:                             # what the V/S intro shows for each player: league + Elo tier
+            row = conn.execute("SELECT league FROM users WHERE username = ?", (who,)).fetchone()
+            tier = (row["league"] if row else None) or 1
+            vs_cards[who] = {"league_tier": tier, "league_name": lnames.get(tier, ""),
+                             "elo": rating_card(d["subject"], *get_rating(conn, who, d["subject"]))}   # Elo tier in this subject
+        doubles_touch(conn, d["id"], me)
+        report_targets = doubles_report_targets(conn, d, me, team)
+    return render_template("doubles_duel.html", code=code, me=me, my_team=mine, opp_team=opps, vs_cards=vs_cards,
+                           my_label=" & ".join(mine), opp_label=" & ".join(opps), report_targets=report_targets,
+                           report_url=url_for("doubles_report", code=code), report_reasons=DOUBLES_REPORT_REASONS)
+
+
+@app.route("/api/doubles/<code>/state")
+@login_required
+def doubles_state_api(code):
+    """HTTP fallback for the match screen (the socket normally pushes this)."""
+    with db() as conn:
+        d, me, team = my_doubles(conn, code)
+        doubles_touch(conn, d["id"], me)
+        d = doubles_advance(conn, code)
+        return no_store(jsonify(doubles_state(conn, d, me)))
+
+
+@app.route("/api/doubles/<code>/pick", methods=["POST"])
+@login_required
+def doubles_pick(code):
+    """A player taps an option (choice 'a'-'d') or taps their pick again to take it back (choice null).
+    The pick shows yellow to the player's team. If the teammate already picked the SAME option the team's answer
+    is locked; a DIFFERENT option: both stay yellow for a moment, then reset and both pick again."""
+    data = request.get_json(silent=True) or {}
+    choice, q_no = data.get("choice"), data.get("q_no")
+    choice = str(choice).lower() if choice is not None else None
+    if (choice is not None and choice not in ("a", "b", "c", "d")) or not isinstance(q_no, int) or not 1 <= q_no <= MAX_QUESTIONS:
+        return jsonify(error="bad request"), 400
+    with db() as conn:
+        d, me, team = my_doubles(conn, code)
+        doubles_touch(conn, d["id"], me)
+        d = doubles_advance(conn, code)
+        now = time.time()
+        if d["status"] != "playing" or d["cur_q"] != q_no or d["q_ended"] is not None or now < d["q_started"]:
+            return jsonify(result="closed")
+        if now < d["q_started"] + QUESTION_LOCK_SECONDS:
+            return jsonify(result="locked")                 # the options are locked for the first seconds of every question
+        row = conn.execute("SELECT * FROM doubles_team_q WHERE match_id = ? AND q_no = ? AND team = ?",
+                           (d["id"], q_no, team)).fetchone()
+        if row is not None and row["choice"] is not None:
+            return jsonify(result="already")                # my team's answer is already final
+        if row is not None and row["mismatch_at"] is not None and now < row["mismatch_at"] + DOUBLES_MISMATCH_SECONDS:
+            return jsonify(result="wait")                   # the picks are about to reset
+        if choice is None:
+            conn.execute("DELETE FROM doubles_picks WHERE match_id = ? AND q_no = ? AND username = ?", (d["id"], q_no, me))
+            return jsonify(result="cleared", my_pick=None)
+        conn.execute("INSERT OR REPLACE INTO doubles_picks (match_id, q_no, username, choice, picked_at) VALUES (?, ?, ?, ?, ?)",
+                     (d["id"], q_no, me, choice, now))
+        mate = conn.execute("SELECT username, seen FROM doubles_players WHERE match_id = ? AND team = ? AND username != ?",
+                            (d["id"], team, me)).fetchone()
+        mate_gone = mate is None or now - mate["seen"] > DOUBLES_GONE_SECONDS
+        mate_pick = (conn.execute("SELECT choice FROM doubles_picks WHERE match_id = ? AND q_no = ? AND username = ?",
+                                  (d["id"], q_no, mate["username"])).fetchone() if mate is not None else None)
+        if mate_pick is None and not mate_gone:
+            return jsonify(result="waiting", my_pick=choice)    # yellow: the teammate has to pick the same one
+        if mate_gone or mate_pick["choice"] == choice:
+            if not doubles_lock(conn, d, q_no, team, choice, now):
+                return jsonify(result="already")
+            doubles_advance(conn, code)
+            mine = conn.execute("SELECT is_correct FROM doubles_team_q WHERE match_id = ? AND q_no = ? AND team = ?",
+                                (d["id"], q_no, team)).fetchone()
+            if mine["is_correct"]:
+                result = "won" if doubles_q_winner(conn, d["id"], q_no) == team else "late"
+            else:
+                wrong = conn.execute("SELECT COUNT(*) FROM doubles_team_q WHERE match_id = ? AND q_no = ? AND is_correct = 0",
+                                     (d["id"], q_no)).fetchone()[0]
+                result = "wrong_draw" if wrong >= 2 else "wrong_lockout"
+            return jsonify(result=result, my_pick=choice)
+        # different options: both stay yellow for a moment, then the picks reset (doubles_settle_teams)
+        conn.execute("INSERT OR IGNORE INTO doubles_team_q (match_id, q_no, team) VALUES (?, ?, ?)", (d["id"], q_no, team))
+        conn.execute("UPDATE doubles_team_q SET mismatch_at = ?, mismatches = mismatches + 1 "
+                     "WHERE match_id = ? AND q_no = ? AND team = ? AND choice IS NULL", (now, d["id"], q_no, team))
+        return jsonify(result="mismatch", my_pick=choice)
+
+
+# ---- team chat: only the two players of a team. A message is stored with its team and pushed ONLY to the sockets of
+# that team's players, so the other team never receives it (and its history request only ever returns its own team's).
+# ---- chat word filter: sexual words and abusive words are replaced with ***. Applied on the server before a message is
+# stored or sent, so neither teammate (nor the history) ever sees the original.
+# What counts: sexual words, slurs, strong insults and strong profanity, plus common Hindi / Hinglish abuse.
+# NOT censored on purpose (mild negative words): trash, dumb, stupid, idiot, loser, moron, suck, crap, damn, hell, shit ...
+# Add or remove words in the two lists below. Words are matched whole (so "class", "sextant", "cocktail", "grape"
+# are fine) and with common endings (-s -ed -er -ing -y). Repeated letters, leet (b!tch, m@darchod), accents, wide
+# letters, invisible characters and spacing out (f u c k) are caught too.
+CHAT_BAD_WORDS = (
+    # sexual
+    "sex", "sexy", "sexting", "porn", "porno", "nude", "nudes", "boob", "boobs", "tits", "titties", "penis", "vagina",
+    "dick", "cock", "pussy", "cum", "blowjob", "handjob", "horny", "orgasm", "masturbate", "masturbation", "fap",
+    "dildo", "hentai", "xxx", "rape", "raped", "raping", "rapist", "molest", "pedo", "paedo", "pedophile",
+    # abusive: insults, strong profanity, slurs
+    "bitch", "bastard", "asshole", "dickhead", "cunt", "whore", "slut", "twat", "wanker", "douche", "douchebag",
+    "retard", "retarded", "kys", "nigga", "fag", "tranny", "chink", "kike", "spic", "paki",
+    # Hindi / Hinglish abuse
+    "bsdk", "bkl", "gandu", "gaandu", "gaand", "lund", "lauda", "loda", "randi", "raand", "bhosda", "bhosdi", "chut",
+    "chutiye", "chodu", "chudai", "harami", "haramzada", "haramkhor", "jhatu", "jhaant", "bhenkelode",
+)
+CHAT_BAD_STEMS = (          # these are censored even INSIDE a longer word (motherfucker, fucktard ...)
+    "fuck", "motherf", "madarchod", "maderchod", "behenchod", "bhenchod", "behnchod", "bhosdike", "bhosadike", "chutiya",
+    "nigger", "faggot",
+)
+CHAT_INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\u00ad]")
+CHAT_LEET = str.maketrans({"@": "a", "4": "a", "3": "e", "1": "i", "!": "i", "0": "o", "$": "s", "5": "s", "7": "t"})
+
+
+def _chat_rx(words):
+    """f+u+c+k+ : every letter may repeat (fuuuck), but a word keeps the letters it has (boob needs two o's, so 'bob' is safe)."""
+    return "|".join("".join(re.escape(ch) + "+" for ch in w) for w in sorted(words, key=len, reverse=True))
+
+
+CHAT_BAD_RX = re.compile(r"(?<![a-z])(?:%s)(?:s|es|ed|er|ers|ing|y|z)?(?![a-z])" % _chat_rx(CHAT_BAD_WORDS))
+CHAT_BAD_STEM_RX = re.compile(r"[a-z]*(?:%s)[a-z]*" % _chat_rx(CHAT_BAD_STEMS))
+CHAT_KILL_RX = re.compile(r"(?<![a-z])k+i+l+\s+(?:y+o+u+r+|u+r+|y+a+)\s*s+e+l+f+(?![a-z])")       # "kill yourself"
+CHAT_SPACED_RX = re.compile(r"(?<![a-z0-9])[a-z0-9](?:[\s._\-*]+[a-z0-9]){2,}(?![a-z0-9])")        # f u c k / f.u.c.k
+
+
+def _chat_fold(text):
+    """Same length as `text`: lower case, accents and wide letters turned into plain letters, leet turned into letters."""
+    out = []
+    for ch in text:
+        base = unicodedata.normalize("NFKD", ch.lower())[:1]
+        out.append(base if base else ch)
+    return "".join(out).translate(CHAT_LEET)
+
+
+def censor_chat(text):
+    """Returns `text` with sexual words and abusive words replaced by asterisks (same length). Mild words are left alone."""
+    text = CHAT_INVISIBLE.sub("", text)
+    folded = _chat_fold(text)
+    spans = []
+    for rx in (CHAT_BAD_RX, CHAT_BAD_STEM_RX, CHAT_KILL_RX):
+        spans += [m.span() for m in rx.finditer(folded)]
+    for m in CHAT_SPACED_RX.finditer(folded):                  # single letters spread out: join them and look again
+        joined = re.sub(r"[\s._\-*]+", "", m.group())
+        if CHAT_BAD_RX.search(joined) or CHAT_BAD_STEM_RX.search(joined):
+            spans.append(m.span())
+    if not spans:
+        return text
+    chars = list(text)
+    for a, b in spans:
+        for i in range(a, b):
+            chars[i] = "*"
+    return "".join(chars)
+
+
+def doubles_chat_history(conn, match_id, team, after=0):
+    rows = conn.execute("SELECT id, username, body FROM doubles_chat WHERE match_id = ? AND team = ? AND id > ? "
+                        "ORDER BY id DESC LIMIT ?", (match_id, team, after, DOUBLES_CHAT_HISTORY)).fetchall()
+    return [{"id": r["id"], "user": r["username"], "text": r["body"]} for r in reversed(rows)]
+
+
+def doubles_chat_push(code, team_users, msg):
+    """Send one chat message to the open match pages of this team's players (and nobody else)."""
+    with _rt_lock:
+        sids = [sid for sid, user in (_dbl_rooms.get(code) or {}).items() if user in team_users]
+    for sid in sids:
+        socketio.emit("doubles_chat", msg, to=sid)
+
+
+@app.route("/api/doubles/<code>/chat", methods=["GET", "POST"])
+@login_required
+def doubles_chat(code):
+    """GET ?after=<id>: my team's messages after that id (fallback when the socket is down).
+    POST {text}: say something to my team. Answers {ok, message}."""
+    with db() as conn:
+        d, me, team = my_doubles(conn, code)
+        if request.method == "GET":
+            return no_store(jsonify(messages=doubles_chat_history(conn, d["id"], team, request.args.get("after", type=int) or 0)))
+        if d["status"] != "playing":
+            return jsonify(error="The match is over."), 409
+        text = (request.get_json(silent=True) or {}).get("text")
+        if not isinstance(text, str):
+            return jsonify(error="bad request"), 400
+        text = " ".join(CHAT_INVISIBLE.sub("", text).split())[:DOUBLES_CHAT_MAX]     # one line, no stray spaces
+        if not text:
+            return jsonify(error="Type a message first."), 400
+        clean = censor_chat(text)                                  # sexual / abusive words become ***; only this is stored
+        censored = clean != text
+        text = clean
+        now = time.time()
+        recent = conn.execute("SELECT COUNT(*) FROM doubles_chat WHERE match_id = ? AND username = ? AND created_at > ?",
+                              (d["id"], me, now - DOUBLES_CHAT_WINDOW)).fetchone()[0]
+        if recent >= DOUBLES_CHAT_BURST:
+            return jsonify(error="Slow down a little."), 429
+        cur = conn.execute("INSERT INTO doubles_chat (match_id, team, username, body, created_at) VALUES (?, ?, ?, ?, ?)",
+                           (d["id"], team, me, text, now))
+        msg = {"id": cur.lastrowid, "user": me, "text": text}
+        team_users = {r["username"] for r in conn.execute(
+            "SELECT username FROM doubles_players WHERE match_id = ? AND team = ?", (d["id"], team))}
+    doubles_chat_push(code, team_users, msg)                       # after the commit
+    return jsonify(ok=True, message=msg, censored=censored)
+
+
+@app.route("/api/doubles/<code>/react", methods=["POST"])
+@login_required
+def doubles_react(code):
+    """Send a preset reaction (same keys, cooldown and limit as a 1v1 duel). Works while a question is open or during
+    the reveal pause, not during the countdown. All four players of the match see it."""
+    key = (request.get_json(silent=True) or {}).get("key")
+    if key not in REACTION_KEYS:
+        return jsonify(result="invalid"), 400
+    with db() as conn:
+        d, me, team = my_doubles(conn, code)
+        doubles_touch(conn, d["id"], me)
+        d = doubles_advance(conn, code)
+        now = time.time()
+        if d["status"] != "playing" or now < d["q_started"]:
+            return jsonify(result="closed")
+        count, last = conn.execute("SELECT COUNT(*), MAX(created_at) FROM doubles_reactions "
+                                   "WHERE match_id = ? AND username = ?", (d["id"], me)).fetchone()
+        if count >= REACTION_MAX_PER_DUEL or (last is not None and now - last < REACTION_COOLDOWN):
+            return jsonify(result="rate_limited")
+        conn.execute("INSERT INTO doubles_reactions (match_id, username, reaction, created_at) VALUES (?, ?, ?, ?)",
+                     (d["id"], me, key, now))
+    return jsonify(result="sent")
+
+
+# Reporting in doubles: any of the other three players of the match. The reasons depend on who it is.
+DOUBLES_REPORT_REASONS = {
+    "teammate": (("trash_talk", "Trash talk"), ("throwing", "Throwing intentionally"),
+                 ("profile", "Inappropriate profile picture"), ("username", "Inappropriate username"),
+                 ("cheating", "Cheating")),
+    "opponent": (("profile", "Inappropriate profile picture"), ("username", "Inappropriate username"),
+                 ("cheating", "Cheating")),
+}
+DOUBLES_REASON_NAMES = {k: v for rs in DOUBLES_REPORT_REASONS.values() for k, v in rs}      # for the admin pages
+
+
+def doubles_report_targets(conn, d, me, team):
+    """The three players this player can report (teammate first), and whether each was already reported."""
+    done = {r["target"] for r in conn.execute("SELECT target FROM doubles_reports WHERE match_id = ? AND reporter = ?",
+                                              (d["id"], me))}
+    out = []
+    for p in conn.execute("SELECT username, team FROM doubles_players WHERE match_id = ? AND username != ? "
+                          "ORDER BY username", (d["id"], me)):
+        out.append({"username": p["username"], "relation": "teammate" if p["team"] == team else "opponent",
+                    "reported": p["username"] in done})
+    out.sort(key=lambda t: t["relation"] != "teammate")
+    return out
+
+
+@app.route("/api/doubles/<code>/report", methods=["POST"])
+@login_required
+def doubles_report(code):
+    """Report the teammate or one of the two rivals (JSON: target, reason). Only adds a row for an admin to look at;
+    nobody is penalised automatically. One report per target per match. Who the target is (teammate / rival) comes
+    from the match, never from the request, and the reason must be one that exists for that kind of player."""
+    if not csrf_ok():
+        return jsonify(error="Please reload the page and try again."), 400
+    data = request.get_json(silent=True) or {}
+    target, reason = str(data.get("target") or ""), str(data.get("reason") or "")
+    with db() as conn:
+        d, me, team = my_doubles(conn, code)
+        row = conn.execute("SELECT team FROM doubles_players WHERE match_id = ? AND username = ?",
+                           (d["id"], target)).fetchone()
+        if row is None or target == me:
+            return jsonify(error="Pick a player from this match."), 400
+        relation = "teammate" if row["team"] == team else "opponent"
+        if reason not in dict(DOUBLES_REPORT_REASONS[relation]):
+            return jsonify(error="Pick a reason."), 400
+        cur = conn.execute("INSERT OR IGNORE INTO doubles_reports (match_id, reporter, target, relation, reason) "
+                           "VALUES (?, ?, ?, ?, ?)", (d["id"], me, target, relation, reason))
+    return jsonify(result="reported" if cur.rowcount == 1 else "already")
+
+
+@app.route("/doubles/result/<code>")
+@login_required
+def doubles_result(code):
+    """Same result screen as a 1v1 duel (result.html look), with the team: both pictures merged, the teammate's
+    XP / Elo change beside them, and everything about the logged-in player (rewards, rating, stats, review)."""
+    with db() as conn:
+        d, me, team = my_doubles(conn, code)
+        d = doubles_advance(conn, code)
+        if d["status"] != "finished":
+            return redirect(url_for("doubles_duel", code=code))
+        subj = d["subject"]
+        players = conn.execute("SELECT username, team, correct, xp, elo_before, elo_after FROM doubles_players WHERE match_id = ? "
+                               "ORDER BY username", (d["id"],)).fetchall()
+        a, b = doubles_scores(conn, d)
+        my_pts, opp_pts = (a, b) if team == "A" else (b, a)
+        other = "B" if team == "A" else "A"
+        rows = []
+        for i, qid in enumerate(json.loads(d["question_ids"]), start=1):
+            qrow = conn.execute("SELECT image_path, correct_option FROM questions WHERE id = ?", (qid,)).fetchone()
+            tq = {r["team"]: r for r in conn.execute("SELECT team, choice, is_correct FROM doubles_team_q "
+                                                    "WHERE match_id = ? AND q_no = ?", (d["id"], i))}
+            w = doubles_q_winner(conn, d["id"], i)
+            rows.append({"no": i, "image": qrow["image_path"], "question_id": qid,
+                         "bookmarked": is_bookmarked(conn, me, qid),
+                         "reported": is_question_reported(conn, me, qid),
+                         "correct": qrow["correct_option"].upper(),
+                         "mine": (tq[team]["choice"] or "").upper() if team in tq else "",
+                         "theirs": (tq[other]["choice"] or "").upper() if other in tq else "",
+                         "who": "You" if w == team else "Opponent" if w else "Nobody", "skipped": False,
+                         "away_note": doubles_away_note(conn, d["id"], i, team)})
+        mp = next(p for p in players if p["username"] == me)
+        games = {p["username"]: get_rating(conn, p["username"], subj)[1] for p in players}
+        # the team lists: me first, then the teammate (with their XP and Elo change for the arrow badge)
+        def card(p):
+            delta = None if p["elo_before"] is None else int(round(p["elo_after"] - p["elo_before"]))
+            return {"username": p["username"], "xp": p["xp"], "delta": delta}
+        mine = sorted((card(p) for p in players if p["team"] == team), key=lambda c: c["username"] != me)
+        opps = [card(p) for p in players if p["team"] != team]
+
+        xp_gain = mp["xp"]
+        elo = None                                          # the rating change, when this match was rated
+        if mp["elo_before"] is not None:
+            before, after = mp["elo_before"], mp["elo_after"]
+            my_games = games[me]
+            elo = rating_card(subj, after, my_games)
+            elo["delta"] = int(round(after - before))
+            elo["before"] = int(round(before))
+            old_no, old_name = elo_tier(before)
+            elo["tier_before"] = old_name
+            elo["promoted"] = elo["tier"] > old_no
+            elo["demoted"] = elo["tier"] < old_no
+            elo["win_chance"] = None                        # team average vs team average, once all four are ranked
+            if all(p["elo_before"] is not None for p in players) and all(g >= ELO_RANKED_AFTER for g in games.values()):
+                avg = lambda t: sum(p["elo_before"] for p in players if p["team"] == t) / 2
+                elo["win_chance"] = round(100 / (1 + 10 ** ((avg(other) - avg(team)) / 400)))
+            elo["opp"] = {"name": "", "ranked": False, "tier": 1, "tier_name": "", "games": 0}
+            elo["segments"] = elo_segments(before, after)
+            # a promotion earned by THIS match (or the match that finished the placement): same rule as a 1v1 duel
+            elo["promo"] = None
+            if elo["ranked"]:
+                if elo["promoted"] and my_games - 1 >= ELO_RANKED_AFTER:
+                    elo["promo"] = {"from": old_no, "to": elo["tier"], "from_name": old_name, "to_name": elo["tier_name"]}
+                elif my_games == ELO_RANKED_AFTER:
+                    elo["promo"] = {"from": 0, "to": elo["tier"], "from_name": "Unranked", "to_name": elo["tier_name"]}
+            nxt = next((t for t in reversed(ELO_TIERS) if t[0] > after), None)
+            elo["next"] = ({"name": nxt[2], "low": nxt[0], "to_go": int(math.ceil(nxt[0] - after))} if nxt else None)
+        elo_now = None                                      # not rated (nobody finished etc.): show where the player stands
+        if elo is None:
+            cur_rating, cur_games = get_rating(conn, me, subj)
+            elo_now = rating_card(subj, cur_rating, cur_games)
+            if elo_now["ranked"]:
+                elo_now["segments"] = elo_segments(cur_rating, cur_rating)
+                nxt_now = next((t for t in reversed(ELO_TIERS) if t[0] > cur_rating), None)
+                elo_now["next"] = ({"name": nxt_now[2], "low": nxt_now[0], "to_go": int(math.ceil(nxt_now[0] - cur_rating))}
+                                   if nxt_now else None)
+        ratings = rating_summary(conn, me)
+        for rt in ratings:
+            rt["segments"] = elo_segments(rt["rating"], rt["rating"])
+        report_targets = doubles_report_targets(conn, d, me, team)
+        urow = conn.execute("SELECT xp FROM users WHERE username = ?", (me,)).fetchone()
+        xp_now = urow["xp"] if urow else 0
+        answered, correct_n = conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(is_correct), 0) FROM doubles_team_q WHERE match_id = ? AND team = ? "
+            "AND choice IS NOT NULL", (d["id"], team)).fetchone()
+        stats = {"correct": int(correct_n), "answered": int(answered), "questions": len(rows),
+                 "accuracy": round(100 * correct_n / answered) if answered else 0,
+                 "rank": rank_of(conn, xp_now), "total_xp": xp_now}
+    if d["winner_team"] is None:
+        headline, outcome = "It's a draw", "draw"
+    elif d["winner_team"] == team:
+        headline, outcome = "Your team won!", "win"
+    else:
+        headline, outcome = "Your team lost", "loss"
+    note = ""
+    if d["finish_reason"] == "forfeit":
+        note = ("The other team left the duel." if outcome == "win"
+                else "Your team was away too long, so the duel ended." if outcome == "loss"
+                else "Both teams left.")
+    base = XP_WIN if outcome == "win" else XP_DRAW if (outcome == "draw" and not note) else 0
+    with db() as conn:                                      # the tab-away side of this match, for the Rewards card
+        away_won = conn.execute("SELECT COUNT(DISTINCT q_no) FROM doubles_away WHERE match_id = ? AND point_team = ?",
+                                (d["id"], team)).fetchone()[0]
+        away_q = conn.execute("SELECT COUNT(*) FROM doubles_away WHERE match_id = ? AND username = ?",
+                              (d["id"], me)).fetchone()[0]
+    away_bonus = round(XP_PER_CORRECT * AWAY_WIN_SHARE * away_won, 2)
+    away_xp_pen, away_elo_pen = DOUBLES_AWAY_XP_PENALTY * away_q, DOUBLES_AWAY_ELO_PENALTY * away_q
+    full = (base + XP_PER_CORRECT * (stats["correct"] + AWAY_WIN_SHARE * away_won)) * DOUBLES_XP_SHARE
+    xp_note = "Doubles pays %d%% of a normal duel's XP." % round(DOUBLES_XP_SHARE * 100)
+    if xp_gain + away_xp_pen < math.ceil(full - 1e-9):
+        xp_note += " You got less because you played these opponents a lot recently."
+    if away_won:
+        xp_note += (" %d question%s won because the other team left the tab paid %d%% of the usual XP."
+                    % (away_won, "" if away_won == 1 else "s", round(AWAY_WIN_SHARE * 100)))
+    if away_q:
+        xp_note += (" You left the tab on %d question%s: -%d XP and -%d Elo."
+                    % (away_q, "" if away_q == 1 else "s", away_xp_pen, away_elo_pen))
+    return render_template("doubles_result.html", code=code, me=me, mine=mine, opps=opps,
+                           my_pts=my_pts, opp_pts=opp_pts, headline=headline, outcome=outcome, note=note, rows=rows,
+                           xp_gain=xp_gain, xp_note=xp_note, elo=elo, elo_now=elo_now, stats=stats, ratings=ratings,
+                           subject=subj, xp_win=XP_WIN, xp_draw=XP_DRAW, xp_correct=XP_PER_CORRECT,
+                           away_won=away_won, away_bonus=away_bonus, away_q=away_q, away_xp_pen=away_xp_pen,
+                           report_targets=report_targets, report_url=url_for("doubles_report", code=code),
+                           report_reasons=DOUBLES_REPORT_REASONS)
+
+
+@app.route("/api/challenge/formula", methods=["POST"])
+@login_required
+def challenge_formula():
+    """Formula rapid fire: challenge a friend. JSON: to, subject, syllabus. Same invite system as
+    /api/challenge/send, but the lobby is a rapid fire one. Returns {url: lobby page}."""
+    data = request.get_json(silent=True) or {}
+    to, subject = data.get("to"), data.get("subject")
+    syllabus = data.get("syllabus", DEFAULT_SYLLABUS)
+    me = session["username"]
+    if not isinstance(to, str) or subject not in SUBJECTS or syllabus not in SYLLABI:
+        return jsonify(error="Pick a player, a subject and a class."), 400
+    if to == me:
+        return jsonify(error="You can't challenge yourself."), 400
+    with db() as conn:
+        if conn.execute("SELECT 1 FROM users WHERE username = ? AND banned = 0 AND is_bot = 0 AND is_guest = 0",
+                        (to,)).fetchone() is None:
+            return jsonify(error="That player doesn't exist."), 404
+        code, error = send_duel_invite(conn, me, to, subject, syllabus, time.time(), mode="formula")
+    if error:
+        return jsonify(error=error), 409
+    return jsonify(url=url_for("lobby", code=code))
+
+
 @app.route("/api/players/search")
 @login_required
 def players_search():
@@ -1050,16 +2383,48 @@ def pick_question_ids(conn, subject, amount, syllabus):
          "12"  -> only questions with grade = 12"""
     if syllabus == "JE":
         rows = conn.execute(
-            "SELECT id FROM questions WHERE subject = ? ORDER BY RANDOM() LIMIT ?",
+            "SELECT id FROM questions WHERE subject = ? AND image_path NOT LIKE 'formula/%' ORDER BY RANDOM() LIMIT ?",
             (subject, amount)).fetchall()
     else:
         rows = conn.execute(
-            "SELECT id FROM questions WHERE subject = ? AND grade = ? ORDER BY RANDOM() LIMIT ?",
+            "SELECT id FROM questions WHERE subject = ? AND grade = ? AND image_path NOT LIKE 'formula/%' ORDER BY RANDOM() LIMIT ?",
             (subject, int(syllabus), amount)).fetchall()
     return [r["id"] for r in rows]
 
 
-def create_lobby(conn, host, subject, syllabus, public, invited=None, amount=None, chapters=None):
+def is_formula(d):
+    """True for a Formula rapid fire lobby / duel (lobbies.mode)."""
+    return d["mode"] == "formula"
+
+
+def pick_formula_question_ids(conn, subject, amount, syllabus):
+    """Random ids (in the questions table) of formula questions: same syllabus rule as pick_question_ids.
+    Each formula question has a stub row in questions (made by putformula.py) so q1_id ... can point at it."""
+    sql, args = "SELECT id FROM questions WHERE subject = ? AND image_path LIKE 'formula/%'", [subject]
+    if syllabus != "JE":
+        sql += " AND grade = ?"
+        args.append(int(syllabus))
+    rows = conn.execute(sql + " ORDER BY RANDOM() LIMIT ?", args + [amount]).fetchall()
+    return [r["id"] for r in rows]
+
+
+def formula_content(conn, question_id):
+    """{"question": ..., "options": {"a": ..., ...}} for a question id, or None if it is a normal image question."""
+    row = conn.execute("SELECT image_path FROM questions WHERE id = ?", (question_id,)).fetchone()
+    if row is None or not row["image_path"].startswith(FORMULA_STUB):
+        return None
+    f = conn.execute("SELECT * FROM formula_questions WHERE id = ?", (int(row["image_path"][len(FORMULA_STUB):]),)).fetchone()
+    if f is None:
+        return None
+    return {"question": f["question"], "options": {c: f["option_" + c] for c in "abcd"}}
+
+
+def lock_seconds(d):
+    """Seconds the options stay locked when a question opens: 10 in a normal duel, none in rapid fire."""
+    return 0 if is_formula(d) else QUESTION_LOCK_SECONDS
+
+
+def create_lobby(conn, host, subject, syllabus, public, invited=None, amount=None, chapters=None, mode="normal"):
     """Insert a waiting lobby with random questions picked now (so both players
     get the same ones). Returns the lobby code. invited = the one player who may take
     the guest seat (a lobby made for a duel invite); None = anyone with the code.
@@ -1078,9 +2443,15 @@ def create_lobby(conn, host, subject, syllabus, public, invited=None, amount=Non
 
     # pick the spare question(s) now too, so both players get the same ones
     explicit = amount is not None        # only code that passes an exact count: never shrink it.
-    if not explicit:                     # Every duel (friend challenges too) draws MIN..MAX at random.
+    if mode == "formula":                # rapid fire: its own question count (5-10), no chapter choice
+        chapters = None
+        if not explicit:
+            amount = random.randint(FORMULA_MIN_QUESTIONS, FORMULA_MAX_QUESTIONS)
+    elif not explicit:                   # Every duel (friend challenges too) draws MIN..MAX at random.
         amount = random_question_count()
-    if chapters:                         # challenge with chapters: same picker as solo practice
+    if mode == "formula":
+        picked = pick_formula_question_ids(conn, subject, amount + MAX_SKIPS, syllabus)
+    elif chapters:                       # challenge with chapters: same picker as solo practice
         picked = pick_practice_question_ids(conn, subject, syllabus, chapters, amount + MAX_SKIPS)
     else:
         picked = pick_question_ids(conn, subject, amount + MAX_SKIPS, syllabus)
@@ -1090,22 +2461,22 @@ def create_lobby(conn, host, subject, syllabus, public, invited=None, amount=Non
         # a small question bank: play as many as there are (spare included), but never fewer
         # than MIN_QUESTIONS
         amount = len(picked) - MAX_SKIPS
-        if amount < MIN_QUESTIONS:
+        if amount < (FORMULA_MIN_QUESTIONS if mode == "formula" else MIN_QUESTIONS):
             raise NotEnoughQuestions()
     ids = picked + [None] * (MAX_SLOTS - len(picked))
     # lobbies.chapters: JSON list of the chosen chapters ("[]" = all chapters) when a player chose the
     # settings (friend challenge); NULL for a duel with no chapter choice. The question count is random either way
     chapters_json = json.dumps(list(chapters or [])) if chapters is not None else None
-    marks = ", ".join("?" * (9 + MAX_SLOTS))
+    marks = ", ".join("?" * (10 + MAX_SLOTS))
 
     for _ in range(30):
         code = make_code()
         try:
             conn.execute(
                 f"""INSERT INTO lobbies (code, host_id, is_public, subject, num_questions,
-                                        syllabus, invited, chapters, {QUESTION_COLS}, host_seen)
+                                        syllabus, invited, chapters, mode, {QUESTION_COLS}, host_seen)
                    VALUES ({marks})""",
-                (code, host, public, subject, amount, syllabus, invited, chapters_json,
+                (code, host, public, subject, amount, syllabus, invited, chapters_json, mode,
                  *ids, time.time()),
             )
             return code
@@ -1146,7 +2517,21 @@ def find():
     if settings is None:
         flash("Pick a subject and a syllabus.")
         return redirect(url_for("duel_random"))
-    subject, syllabus = settings
+    return find_match(settings[0], settings[1], "normal", "duel_random")
+
+
+@app.route("/duel/formula/find", methods=["POST"])
+@login_required
+def formula_find():
+    """Formula rapid fire: 'Duel now'. Same matchmaking as /find, but only with other rapid fire lobbies."""
+    settings = read_settings()
+    if settings is None:
+        flash("Pick a subject and a class.")
+        return redirect(url_for("formula_rapid"))
+    return find_match(settings[0], settings[1], "formula", "formula_rapid")
+
+
+def find_match(subject, syllabus, mode, back_endpoint):
     me = session["username"]
     try:
         with db() as conn:
@@ -1157,11 +2542,11 @@ def find():
             rows = conn.execute(
                 """SELECT code, host_id, (julianday('now') - julianday(created_at)) * 86400 AS waited
                    FROM lobbies
-                   WHERE is_public = 1 AND subject = ? AND syllabus = ?
+                   WHERE is_public = 1 AND subject = ? AND syllabus = ? AND mode = ?
                      AND status = 'waiting' AND guest_id IS NULL
                      AND host_id != ? AND host_seen > ?
                    ORDER BY id LIMIT 50""",
-                (subject, syllabus, me, time.time() - HOST_FRESH_SECONDS),
+                (subject, syllabus, mode, me, time.time() - HOST_FRESH_SECONDS),
             ).fetchall()
             fits = []
             for row in rows:
@@ -1173,11 +2558,11 @@ def find():
                 if claim_lobby(conn, code, me):
                     return redirect(url_for("lobby", code=code))
                 # someone else took it first: try the next one
-            code = create_lobby(conn, me, subject, syllabus, public=1)
+            code = create_lobby(conn, me, subject, syllabus, public=1, mode=mode)
             return redirect(url_for("lobby", code=code))
     except NotEnoughQuestions:
         flash(f"Not enough {subject} questions for the {syllabus} syllabus yet.")
-        return redirect(url_for("duel_random"))
+        return redirect(url_for(back_endpoint))
 
 
 @app.route("/create", methods=["POST"])
@@ -1432,33 +2817,46 @@ def repeat_factor(earlier):
     return 0.0
 
 
+def elo_moved(rating, change):
+    """The rating after `change`, with the same rule a normal duel uses: a GAIN is stretched by ELO_GAIN_MULT and
+    always ends in 5, a loss is left exactly as calculated, and a rating never drops below ELO_FLOOR."""
+    if change > 0:
+        change = math.floor(change * ELO_GAIN_MULT / 10) * 10 + 5
+    return max(ELO_FLOOR, rating + change)
+
+
 def pay_bot_duel(conn, d, winner, reason):
-    """A bot match pays REDUCED XP: the normal formula (win / draw + XP_PER_CORRECT per correct
-    answer) times BOT_XP_FACTOR, and never more than BOT_XP_DAILY_CAP in 24 hours. It counts for the
-    all-time XP and for this week's league XP, like a normal duel. The match is not saved in the
-    duels history, so win rate, the activity graph and the leaderboard duel stats are untouched;
-    bot_xp keeps what was paid (for the daily cap and the result page). The bot itself never gets
-    XP."""
+    """A bot match pays NO XP. It moves the player's Elo in this subject by BOT_ELO_FACTOR (25%) of what the
+    same result would move it in a normal duel against an equal player (the bot plays at the player's own level,
+    so it counts as an equal: expected score 0.5). A win, a draw and a loss all scale the same way. Gains are
+    capped at BOT_ELO_DAILY_CAP points per 24 hours. It does NOT count as a rated duel (`games` stays as it is), so
+    only duels against people place a player on the ladder. Finishing it still counts for the daily streak.
+    The match is not saved in the duels history; bot_elo keeps what changed (for the cap and the result page).
+    The bot itself has no rating."""
     human = d["host_id"] if d["guest_id"] == BOT_USERNAME else d["guest_id"]
     if human == BOT_USERNAME:
         return
-    correct = conn.execute("SELECT COUNT(*) FROM answers WHERE lobby_id = ? AND username = ? "
-                           "AND is_correct = 1", (d["id"], human)).fetchone()[0]
-    if winner == human:
-        base = XP_WIN
-    elif winner is None and reason == "completed":
-        base = XP_DRAW
-    else:
-        base = 0
-    full = math.ceil((base + XP_PER_CORRECT * correct) * BOT_XP_FACTOR - 1e-9)      # XP always rounds UP
-    used = conn.execute("SELECT COALESCE(SUM(xp), 0) FROM bot_xp WHERE username = ? "
-                        "AND finished_at > datetime('now', '-24 hours')", (human,)).fetchone()[0]
-    paid = max(0, min(full, BOT_XP_DAILY_CAP - used))
-    # lobby_id is UNIQUE, so even if this ran twice the XP would only be paid once
-    cur = conn.execute("INSERT OR IGNORE INTO bot_xp (lobby_id, username, xp, xp_full) VALUES (?, ?, ?, ?)",
-                       (d["id"], human, paid, full))
+    if winner is None and reason != "completed":             # nobody finished it: nothing to rate
+        return
+    subject = d["subject"]
+    rating, games = get_rating(conn, human, subject)
+    result = 0.5 if winner is None else (1.0 if winner == human else 0.0)
+    k = ELO_K_NEW if games < ELO_PROVISIONAL else ELO_K
+    full = elo_moved(rating, k * (result - 0.5)) - rating     # what a normal duel against an equal player would give
+    scaled = abs(full) * BOT_ELO_FACTOR
+    delta_full = int(math.copysign(math.floor(scaled + 0.5), full)) if full else 0     # whole points, half rounds up
+    delta = delta_full
+    if delta > 0:                                             # a gain can be cut by the daily cap; a loss never is
+        used = conn.execute("SELECT COALESCE(SUM(MAX(rating_after - rating_before, 0)), 0) FROM bot_elo "
+                            "WHERE username = ? AND finished_at > datetime('now', '-24 hours')", (human,)).fetchone()[0]
+        delta = int(max(0, min(delta, BOT_ELO_DAILY_CAP - used)))
+    new = max(ELO_FLOOR, rating + delta)
+    # lobby_id is UNIQUE, so even if this ran twice the rating would only move once
+    cur = conn.execute("INSERT OR IGNORE INTO bot_elo (lobby_id, username, subject, rating_before, rating_after, delta_full) "
+                       "VALUES (?, ?, ?, ?, ?, ?)", (d["id"], human, subject, rating, new, delta_full))
     if cur.rowcount == 1:
-        add_xp(conn, human, paid, league=True)
+        conn.execute("INSERT INTO ratings (username, subject, rating, games) VALUES (?, ?, ?, ?) "
+                     "ON CONFLICT (username, subject) DO UPDATE SET rating = excluded.rating", (human, subject, new, games))
         record_activity(conn, human)          # daily streak: finished bot match
 
 
@@ -1470,7 +2868,20 @@ def get_rating(conn, username, subject):
     return (r["rating"], r["games"]) if r else (ELO_START, 0)
 
 
-def apply_elo(conn, duel_id, host, guest, subject, winner, reason, factor):
+def away_wins(conn, d):
+    """{player: n}: the questions of this 1v1 / formula duel that player won because the rival left the tab."""
+    out = {}
+    for r in conn.execute("SELECT DISTINCT q_no FROM cheat_flags WHERE lobby_id = ? AND kind = 'tab_away'", (d["id"],)):
+        n = r["q_no"]
+        if not 1 <= n <= MAX_SLOTS:
+            continue
+        w = d[f"w{n}_id"]
+        if w is not None:                      # one player away: the rival got the point (both away: nobody)
+            out[w] = out.get(w, 0) + 1
+    return out
+
+
+def apply_elo(conn, duel_id, host, guest, subject, winner, reason, factor, share=1.0, gain_scale=None):
     """Moves both players' rating in this subject after a duel and saves the before/after
     numbers on the duels row (for the result page).
 
@@ -1478,7 +2889,9 @@ def apply_elo(conn, duel_id, host, guest, subject, winner, reason, factor):
       new      = old + K * (result - expected)                 result: win 1, draw 0.5, loss 0
 
     K is ELO_K_NEW for a player's first ELO_PROVISIONAL duels, then ELO_K, and is multiplied by
-    `factor` (the repeat-opponent guard: factor 0 = no rating change at all). Nothing happens
+    `factor` (the repeat-opponent guard: factor 0 = no rating change at all) and by `share` (Formula rapid
+     fire moves a rating less: ELO_SHARE_FORMULA). `gain_scale` {player: 0-1} shrinks a GAIN only: points won because the rival
+    left the tab count AWAY_WIN_SHARE, so a win built on those gains a little less. Nothing happens
     when both players left (no winner and the duel was not completed)."""
     if factor == 0 or (winner is None and reason != "completed"):
         return
@@ -1488,7 +2901,7 @@ def apply_elo(conn, duel_id, host, guest, subject, winner, reason, factor):
     result_h = 0.5 if winner is None else (1.0 if winner == host else 0.0)
 
     def k_for(games):
-        return (ELO_K_NEW if games < ELO_PROVISIONAL else ELO_K) * factor
+        return (ELO_K_NEW if games < ELO_PROVISIONAL else ELO_K) * factor * share
 
     def moved(rating, change):
         # a GAIN always ends in 5: 10-19 -> 15, 20-29 -> 25 (11, 15, 19 -> 15); a loss is left exactly as calculated
@@ -1496,8 +2909,14 @@ def apply_elo(conn, duel_id, host, guest, subject, winner, reason, factor):
             change = math.floor(change * ELO_GAIN_MULT / 10) * 10 + 5
         return max(ELO_FLOOR, rating + change)
 
-    new_h = moved(rating_h, k_for(games_h) * (result_h - expected_h))
-    new_g = moved(rating_g, k_for(games_g) * ((1 - result_h) - (1 - expected_h)))
+    def change_for(games, who, result, expect):
+        change = k_for(games) * (result - expect)
+        if change > 0 and gain_scale:
+            change *= gain_scale.get(who, 1.0)
+        return change
+
+    new_h = moved(rating_h, change_for(games_h, host, result_h, expected_h))
+    new_g = moved(rating_g, change_for(games_g, guest, 1 - result_h, 1 - expected_h))
     for user, new, games in ((host, new_h, games_h), (guest, new_g, games_g)):
         conn.execute("INSERT INTO ratings (username, subject, rating, games) VALUES (?, ?, ?, ?) "
                      "ON CONFLICT (username, subject) DO UPDATE SET rating = excluded.rating, "
@@ -1589,7 +3008,7 @@ def on_duel_finished(conn, d, winner, reason):
         return
     if is_guest_duel(conn, d):             # a no-login challenge link: nothing is paid or recorded for anybody
         return
-    if BOT_USERNAME in (host, guest):      # practice-bot duels: reduced XP, no history, no answer-speed check
+    if BOT_USERNAME in (host, guest):      # practice-bot duels: no XP, 25% Elo, no history, no answer-speed check
         pay_bot_duel(conn, d, winner, reason)
         return
 
@@ -1599,6 +3018,7 @@ def on_duel_finished(conn, d, winner, reason):
         correct[r["username"]] = r["n"]
     host_score, guest_score = scores(d, host)
     factor = repeat_factor(repeat_count(conn, host, guest))   # counted before this duel is recorded
+    away_won = away_wins(conn, d)                             # questions each player won because the rival left the tab
 
     def xp_for(player):
         if winner == player:
@@ -1607,7 +3027,9 @@ def on_duel_finished(conn, d, winner, reason):
             base = XP_DRAW
         else:
             base = 0
-        return math.ceil((base + XP_PER_CORRECT * correct[player]) * factor - 1e-9)      # XP always rounds UP
+        share = FORMULA_REWARD if is_formula(d) else 1.0
+        worth = correct[player] + AWAY_WIN_SHARE * away_won.get(player, 0)      # a question won by the rival leaving counts AWAY_WIN_SHARE
+        return math.ceil((base + XP_PER_CORRECT * worth) * factor * share - 1e-9)      # XP always rounds UP
 
     host_xp, guest_xp = xp_for(host), xp_for(guest)
     # lobby_id is UNIQUE, so even if this ran twice the XP would only be paid once
@@ -1617,18 +3039,24 @@ def on_duel_finished(conn, d, winner, reason):
     cur = conn.execute(
         """INSERT OR IGNORE INTO duels
              (lobby_id, code, host, guest, subject, num_questions, syllabus, host_score, guest_score,
-              host_correct, guest_correct, winner, reason, host_xp, guest_xp)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+              host_correct, guest_correct, winner, reason, host_xp, guest_xp, mode)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (d["id"], d["code"], host, guest, d["subject"], d["num_questions"], d["syllabus"],
          host_score, guest_score,
-         correct[host], correct[guest], winner, reason, host_xp, guest_xp))
+         correct[host], correct[guest], winner, reason, host_xp, guest_xp, d["mode"]))
     if cur.rowcount == 1:
         duel_id = cur.lastrowid                # the id of the duel row just saved
         add_xp(conn, host, host_xp)            # all-time XP and this week's league XP
         add_xp(conn, guest, guest_xp)
         pay_goal_stages(conn, host, "duel")    # daily goal stages, if this duel reached one
         pay_goal_stages(conn, guest, "duel")
-        apply_elo(conn, duel_id, host, guest, d["subject"], winner, reason, factor)   # skill rating, same transaction
+        scale = {}                                    # the share of each player's points that were won the normal way / at AWAY_WIN_SHARE
+        for who, pts in ((host, host_score), (guest, guest_score)):
+            aw = away_won.get(who, 0)
+            scale[who] = ((pts - aw) + AWAY_WIN_SHARE * aw) / pts if pts > 0 else 1.0
+        apply_elo(conn, duel_id, host, guest, d["subject"], winner, reason, factor,   # skill rating, same transaction
+                  share=ELO_SHARE_FORMULA if is_formula(d) else 1.0,                  # rapid fire moves it only a quarter as much
+                  gain_scale=scale)
         check_answer_speed(conn, d["id"], host)       # flag only, no effect on the result
         check_answer_speed(conn, d["id"], guest)
         # A post in the Community feed: only for a decided, completed duel, and not when the
@@ -1866,6 +3294,13 @@ def advance(conn, code):
                 apply_away_penalty(conn, d, losers, now)
                 continue
 
+            # Formula rapid fire: the question closes FORMULA_SECONDS after it opened, with no point.
+            if is_formula(d) and now >= d["q_started"] + FORMULA_SECONDS:
+                conn.execute("UPDATE lobbies SET q_ended = ? "
+                             "WHERE code = ? AND cur_q = ? AND q_ended IS NULL",
+                             (d["q_started"] + FORMULA_SECONDS, code, n))
+                continue
+
             # A first wrong answer starts a fixed, server-side response window.
             # Check expiry BEFORE running the bot, so a late bot poll cannot answer
             # after the opponent's window has already expired.
@@ -1964,7 +3399,8 @@ def build_state(conn, d, me):
          "away_seconds": AWAY_SECONDS, "opp_away": False, "away_loss": None,
          "reported": i_reported(conn, d, me),
          "my_reaction": None, "opp_reaction": None,
-         "vs_bot": BOT_USERNAME in (d["host_id"], d["guest_id"])}   # the page can hide Report for a bot
+         "vs_bot": BOT_USERNAME in (d["host_id"], d["guest_id"]),   # the page can hide Report for a bot
+         "mode": d["mode"], "time_limit": FORMULA_SECONDS if is_formula(d) else None}
 
     if d["status"] != "playing":
         s["phase"] = d["status"]            # 'waiting' or 'finished'
@@ -1979,7 +3415,7 @@ def build_state(conn, d, me):
         # seconds the question has been open: the page backdates its own clock with this, so a
         # reload mid-question does not reset the "Time" clock to 0:00
         s["elapsed"] = max(0.0, now - d["q_started"])
-        s["lock_left"] = max(0.0, d["q_started"] + QUESTION_LOCK_SECONDS - now)   # the page keeps the options locked this long
+        s["lock_left"] = max(0.0, d["q_started"] + lock_seconds(d) - now)   # the page keeps the options locked this long
     else:
         s["phase"] = "reveal"
         s["seconds_to_next"] = max(0.0, d["q_ended"] + REVEAL_SECONDS - now)
@@ -1999,9 +3435,15 @@ def build_state(conn, d, me):
 
     q = conn.execute("SELECT image_path, correct_option FROM questions WHERE id = ?",
                      (d[f"q{n}_id"],)).fetchone()
-    s["image"] = url_for("static", filename=q["image_path"])
-    s["question_id"] = d[f"q{n}_id"]                      # for the bookmark icon
-    s["bookmarked"] = is_bookmarked(conn, me, d[f"q{n}_id"])
+    if is_formula(d):                                      # text question + four formula options instead of an image
+        s["image"] = ""
+        s["formula"] = formula_content(conn, d[f"q{n}_id"])
+        s["question_id"] = None                            # (no bookmark for formula questions)
+        s["bookmarked"] = False
+    else:
+        s["image"] = url_for("static", filename=q["image_path"])
+        s["question_id"] = d[f"q{n}_id"]                      # for the bookmark icon
+        s["bookmarked"] = is_bookmarked(conn, me, d[f"q{n}_id"])
     mine = conn.execute("SELECT choice FROM answers WHERE lobby_id = ? AND q_no = ? AND username = ?",
                         (d["id"], n, me)).fetchone()
     s["my_choice"] = mine["choice"] if mine else None
@@ -2016,6 +3458,8 @@ def build_state(conn, d, me):
             (d["id"], n)).fetchone()
         if first_wrong is not None and not is_bot_duel(d):
             lockout_deadline = first_wrong["answered_at"] + WRONG_ANSWER_LOCKOUT_SECONDS
+            if is_formula(d):                                  # rapid fire: the question itself ends at FORMULA_SECONDS
+                lockout_deadline = min(lockout_deadline, d["q_started"] + FORMULA_SECONDS)
             s["lockout_active"] = True
             s["my_locked_out"] = first_wrong["username"] == me
             s["lockout_seconds_left"] = max(0, lockout_deadline - now)
@@ -2044,7 +3488,7 @@ def duel(code):
         return redirect(url_for("result", code=code))
     elo_vs = None
     opp = d["guest_id"] if me == d["host_id"] else d["host_id"]
-    if opp and opp != BOT_USERNAME:                # a bot match is not rated
+    if opp and opp != BOT_USERNAME:   # a bot match is not rated
         with db() as conn:
             elo_vs = {"subject": d["subject"], "opponent": opp,
                       "me": rating_card(d["subject"], *get_rating(conn, me, d["subject"])),
@@ -2060,7 +3504,8 @@ def duel(code):
             tier = (row["league"] if row else None) or 1
             vs_cards[who] = {"league_tier": tier, "league_name": lnames.get(tier, ""),
                              "elo": rating_card(d["subject"], *get_rating(conn, who, d["subject"]))}
-    return render_template("duel.html", code=code, me=me, elo_vs=elo_vs, opponent=opp, vs_cards=vs_cards)
+    return render_template("duel.html", code=code, me=me, elo_vs=elo_vs, opponent=opp, vs_cards=vs_cards,
+                           formula=is_formula(d))
 
 
 @app.route("/api/duel/<code>/state")
@@ -2093,7 +3538,7 @@ def duel_answer(code):
         if (d["status"] != "playing" or d["cur_q"] != q_no or d["q_ended"] is not None
                 or time.time() < d["q_started"]):
             return jsonify(result="closed")
-        if time.time() < d["q_started"] + QUESTION_LOCK_SECONDS:
+        if time.time() < d["q_started"] + lock_seconds(d):
             return jsonify(result="locked")          # options are locked for the first seconds of every duel question
 
         correct = conn.execute("SELECT correct_option FROM questions WHERE id = ?",
@@ -2268,16 +3713,18 @@ def result(code):
                    else "Opponent" if w else "Nobody")
             if not skipped:
                 real_no += 1                   # skipped slots don't get a question number
-            rows.append({"no": None if skipped else real_no, "image": qrow["image_path"],
+            fc = formula_content(conn, d[f"q{i}_id"]) if is_formula(d) else None
+            rows.append({"no": None if skipped else real_no, "image": None if fc else qrow["image_path"],
+                         "formula": fc,                  # rapid fire: {"question", "options"} (result.html draws it)
                          "question_id": d[f"q{i}_id"],
-                         "bookmarked": is_bookmarked(conn, me, d[f"q{i}_id"]),
+                         "bookmarked": False if fc else is_bookmarked(conn, me, d[f"q{i}_id"]),
                          "reported": is_question_reported(conn, me, d[f"q{i}_id"]),
                          "correct": qrow["correct_option"].upper(),
                          "who": who, "skipped": skipped,
                          "away": away_loss_of(conn, d, i, me)})
     my_pts, opp_pts = scores(d, me)
     opponent = d["guest_id"] if me == d["host_id"] else d["host_id"]
-    xp_note = ""                               # set below only when the bot daily limit cut the payout
+    xp_note = ""                               # (kept for the template; bot matches no longer pay XP)
     with db() as conn:
         rec = conn.execute("SELECT id, host, host_xp, guest_xp FROM duels WHERE lobby_id = ? AND code = ?",
                            (d["id"], d["code"])).fetchone()
@@ -2321,6 +3768,33 @@ def result(code):
                 nxt = next((t for t in reversed(ELO_TIERS) if t[0] > after), None)
                 elo["next"] = ({"name": nxt[2], "low": nxt[0], "to_go": int(math.ceil(nxt[0] - after))}
                                if nxt else None)
+    bot_note = ""                              # bot matches: a line under the rating when the daily limit cut the gain
+    if opponent == BOT_USERNAME:               # a bot match is not in duels: it pays no XP, its rating change is in bot_elo
+        xp_gain = None
+        with db() as conn:
+            be = conn.execute("SELECT rating_before, rating_after, delta_full FROM bot_elo WHERE lobby_id = ? AND username = ?",
+                              (d["id"], me)).fetchone()
+            if be is not None:
+                subj = d["subject"]
+                before, after = be["rating_before"], be["rating_after"]
+                my_games = get_rating(conn, me, subj)[1]
+                elo = rating_card(subj, after, my_games)
+                elo["delta"] = int(round(after - before))
+                elo["before"] = int(round(before))
+                old_no, old_name = elo_tier(before)
+                elo["tier_before"] = old_name
+                elo["promoted"] = elo["tier"] > old_no
+                elo["demoted"] = elo["tier"] < old_no
+                elo["win_chance"] = None
+                elo["opp"] = {"name": opponent, "ranked": False, "tier": 1, "tier_name": "", "games": 0}
+                elo["segments"] = elo_segments(before, after)
+                elo["promo"] = None                    # no rank-up animation from a bot match
+                nxt = next((t for t in reversed(ELO_TIERS) if t[0] > after), None)
+                elo["next"] = ({"name": nxt[2], "low": nxt[0], "to_go": int(math.ceil(nxt[0] - after))}
+                               if nxt else None)
+                if be["delta_full"] > 0 and elo["delta"] < be["delta_full"]:
+                    bot_note = (f"You've reached today's limit of {BOT_ELO_DAILY_CAP} rating points from bot matches, "
+                                "so this one counted for less.")
     elo_now = None                             # not rated (bot match etc.): still show where the player stands
     if elo is None:
         with db() as conn:
@@ -2335,15 +3809,6 @@ def result(code):
         ratings = rating_summary(conn, me)       # one card per subject, for the "your ratings" list
     for rt in ratings:                         # ladder bar segments for each subject (result.html)
         rt["segments"] = elo_segments(rt["rating"], rt["rating"])
-    if opponent == BOT_USERNAME:               # a bot match is not in duels: its XP is in bot_xp
-        with db() as conn:
-            paid = conn.execute("SELECT xp, xp_full FROM bot_xp WHERE lobby_id = ? AND username = ?",
-                                (d["id"], me)).fetchone()
-        xp_gain = paid["xp"] if paid else None
-        xp_note = ""                           # only worth a line when the daily limit cut the payout
-        if paid and paid["xp"] < paid["xp_full"]:
-            xp_note = (f"You've reached today's limit of {BOT_XP_DAILY_CAP} XP from bot matches, "
-                       "so this one paid " + ("less." if paid["xp"] else "nothing."))
     # extra numbers for the result screen: totals, accuracy, rank and weekly league
     with db() as conn:
         urow = conn.execute("SELECT xp, league, league_xp FROM users WHERE username = ?", (me,)).fetchone()
@@ -2394,9 +3859,15 @@ def result(code):
         note = ("Your opponent left the duel." if outcome == "win"
                 else "You were away too long, so the duel ended." if outcome == "loss"
                 else "Both players left.")
+    if xp_gain is not None and opponent != BOT_USERNAME:
+        with db() as conn:
+            aw = away_wins(conn, d).get(me, 0)
+        if aw:
+            xp_note = ("%d question%s won because your opponent left the tab paid %d%% of the usual XP (+%s each)."
+                       % (aw, "" if aw == 1 else "s", round(AWAY_WIN_SHARE * 100), round(XP_PER_CORRECT * AWAY_WIN_SHARE, 2)))
     return render_template("result.html", code=code, me=me, opponent=opponent or "Opponent",
                            my_pts=my_pts, opp_pts=opp_pts, headline=headline, outcome=outcome,
-                           note=note, rows=rows, xp_gain=xp_gain, xp_note=xp_note, reported=reported, elo=elo, elo_now=elo_now,
+                           note=note, rows=rows, xp_gain=xp_gain, xp_note=xp_note, bot_note=bot_note, reported=reported, elo=elo, elo_now=elo_now,
                            vs_bot=opponent == BOT_USERNAME, stats=stats, league=league, ratings=ratings, subject=d["subject"],
                            xp_win=XP_WIN, xp_draw=XP_DRAW, xp_correct=XP_PER_CORRECT)
 
@@ -2536,10 +4007,18 @@ def solved_per_day(conn, username, kind, since_day):
     if kind == "duel":
         rows = conn.execute(
             """SELECT date(finished_at, '+330 minutes') AS day,
-                      SUM(CASE WHEN host = :u THEN host_correct ELSE guest_correct END) AS n
+                      SUM((CASE WHEN host = :u THEN host_correct ELSE guest_correct END)
+                          * (CASE WHEN mode = 'formula' THEN :share ELSE 1 END)) AS n
                FROM duels WHERE (host = :u OR guest = :u)
                  AND date(finished_at, '+330 minutes') >= :since
-               GROUP BY day""", {"u": username, "since": since_day}).fetchall()
+               GROUP BY day""", {"u": username, "since": since_day, "share": FORMULA_REWARD}).fetchall()
+        # doubles matches count too: every question the player's TEAM answered right
+        rows = list(rows) + conn.execute(
+            """SELECT date(m.finished_at, 'unixepoch', '+330 minutes') AS day, SUM(p.correct * :share) AS n
+               FROM doubles_players p JOIN doubles_matches m ON m.id = p.match_id
+               WHERE p.username = :u AND m.status = 'finished' AND m.finished_at IS NOT NULL
+                 AND date(m.finished_at, 'unixepoch', '+330 minutes') >= :since
+               GROUP BY day""", {"u": username, "since": since_day, "share": DOUBLES_REWARD}).fetchall()
     else:
         rows = conn.execute(
             """SELECT date(finished_at, 'unixepoch', '+330 minutes') AS day,
@@ -2548,7 +4027,11 @@ def solved_per_day(conn, username, kind, since_day):
                WHERE username = :u AND status = 'finished' AND finished_at IS NOT NULL
                  AND date(finished_at, 'unixepoch', '+330 minutes') >= :since
                GROUP BY day""", {"u": username, "since": since_day}).fetchall()
-    return {r["day"]: r["n"] for r in rows if r["n"]}
+    total = {}
+    for r in rows:                                   # (a day can come from more than one query: add them up)
+        if r["n"]:
+            total[r["day"]] = total.get(r["day"], 0) + r["n"]
+    return {day: (int(n) if float(n).is_integer() else round(n, 2)) for day, n in total.items()}
 
 
 def goal_stage_marks(kind, target):
@@ -2590,7 +4073,8 @@ def goal_json(solved, target, kind="duel"):
         fill = 100.0
     else:
         fill = round((reached - 1 + (progress - reached)) / (GOAL_STEPS - 1) * 100, 1)
-    return {"solved": solved, "target": target, "steps": GOAL_STEPS, "reached": reached,
+    shown = int(solved) if float(solved).is_integer() else round(solved, 1)     # rapid fire can give a half
+    return {"solved": shown, "target": target, "steps": GOAL_STEPS, "reached": reached,
             "fill": fill, "done": solved >= target,
             "stages": [{"at": at, "xp": xp} for at, xp in goal_stage_marks(kind, target)]}
 
@@ -2997,10 +4481,11 @@ def in_duel(conn, username):
     """True if this player is in a duel right now. A duel whose player stopped sending
     heartbeats (closed the tab) no longer counts, so an abandoned duel can't block invites."""
     fresh = time.time() - FORFEIT_SECONDS
-    return conn.execute(
+    in_lobby = conn.execute(
         """SELECT 1 FROM lobbies WHERE status = 'playing'
              AND ((host_id = :u AND host_seen > :t) OR (guest_id = :u AND guest_seen > :t)) LIMIT 1""",
         {"u": username, "t": fresh}).fetchone() is not None
+    return in_lobby or in_doubles(conn, username)      # a running doubles match counts too
 
 
 def close_invite(conn, invite_id, status, now):
@@ -3067,7 +4552,7 @@ def invite_gone(conn, invite_id, now):
     return jsonify(result="gone", reason=settle_invite(conn, inv, now))
 
 
-def send_duel_invite(conn, me, username, subject, syllabus, now, chapters=None, amount=None):
+def send_duel_invite(conn, me, username, subject, syllabus, now, chapters=None, amount=None, mode="normal"):
     """Make a private lobby for `username` and send them an invite with these settings.
     Returns (code, None) on success, or (None, message) when it can't be sent right now.
     The caller has already checked that `username` is a real player (visible_user) and, for
@@ -3085,7 +4570,7 @@ def send_duel_invite(conn, me, username, subject, syllabus, now, chapters=None, 
         return None, f"{username} is in a duel right now. Try again in a minute."
     try:
         lobby_code = create_lobby(conn, me, subject, syllabus, public=0, invited=username,
-                                  chapters=chapters, amount=amount)      # amount None = random MIN..MAX
+                                  chapters=chapters, amount=amount, mode=mode)      # amount None = random MIN..MAX
     except NotEnoughQuestions:
         if amount:
             return None, f"Not enough questions for a {amount}-question duel with this choice. Pick fewer questions or more chapters."
@@ -3172,7 +4657,7 @@ def challenge_send():
                         (to,)).fetchone() is None:
             return jsonify(error="That player doesn't exist."), 404
         if chapters:       # only real chapters of this subject / syllabus (the names are shown to the other player)
-            sql, args = "SELECT DISTINCT chapter FROM questions WHERE subject = ?", [subject]
+            sql, args = "SELECT DISTINCT chapter FROM questions WHERE subject = ? AND image_path NOT LIKE 'formula/%'", [subject]
             if syllabus != "JE":
                 sql += " AND grade = ?"
                 args.append(int(syllabus))
@@ -3223,7 +4708,8 @@ def rematch(code):
             flash(f"Pick {MIN_QUESTIONS} to {MAX_QUESTIONS} questions, or leave it random.")
             return back
         new_code, error = send_duel_invite(conn, me, rival, d["subject"], d["syllabus"], now,
-                                           amount=int(raw) if raw else None)
+                                           amount=int(raw) if raw and not is_formula(d) else None,
+                                           mode=d["mode"])
         # Both pressed at nearly the same moment, so neither saw the other before writing.
         # Their invite may have landed while ours was being made: prefer it and drop ours.
         inv = pending_invite_from(conn, rival, me, now)
@@ -3349,7 +4835,7 @@ def challenge_link():
         if in_duel(conn, me):
             return jsonify(error="Finish your current duel first."), 409
         if chapters:                 # only real chapters of this subject / syllabus
-            sql, args = "SELECT DISTINCT chapter FROM questions WHERE subject = ?", [subject]
+            sql, args = "SELECT DISTINCT chapter FROM questions WHERE subject = ? AND image_path NOT LIKE 'formula/%'", [subject]
             if syllabus != "JE":
                 sql += " AND grade = ?"
                 args.append(int(syllabus))
@@ -3518,7 +5004,19 @@ def pending_invites_payload(conn, me, now):
         if chapters is not None:                  # the sender picked chapters: show them (never the count)
             inv["chapters"] = chapters
         out.append(inv)
-    return {"invites": out}
+    # teammate invites for a doubles match ride in the same popup; their id is DOUBLES_ID_BASE + the invite's own id,
+    # so Accept / Decline (below) know which table to look at. "doubles": true lets the popup say so.
+    for inv in conn.execute("SELECT * FROM doubles_invites WHERE to_user = ? AND status = 'pending'", (me,)).fetchall():
+        doubles_settle_invite(conn, inv, now)
+    for r in conn.execute(
+            """SELECT i.id, i.from_user, i.subject, i.syllabus, i.expires_at
+               FROM doubles_invites i JOIN users u ON u.username = i.from_user
+               WHERE i.to_user = ? AND i.status = 'pending' AND i.expires_at > ? AND u.banned = 0
+               ORDER BY i.id DESC LIMIT ?""", (me, now, INVITE_POLL_MAX)).fetchall():
+        out.append({"id": DOUBLES_ID_BASE + r["id"], "from": r["from_user"], "subject": r["subject"],
+                    "syllabus": r["syllabus"], "doubles": True,
+                    "seconds_left": max(0, math.ceil(r["expires_at"] - now))})
+    return {"invites": out[:INVITE_POLL_MAX]}
 
 
 @app.route("/api/invites")
@@ -3536,9 +5034,12 @@ def invite_accept(invite_id):
     """Accept: take the guest seat of the invite's lobby. Answers:
          {"result": "accepted", "url": "/duel/1234"}  go there
          {"result": "gone", "reason": "expired" | "cancelled" | "declined" | "accepted"}
-         {"result": "busy"}  you are in another duel (the invite stays)"""
+         {"result": "busy"}  you are in another duel (the invite stays)
+    Doubles teammate invites (id >= DOUBLES_ID_BASE) are handled by doubles_accept."""
     if not csrf_ok():
         return jsonify(error="bad csrf token"), 400
+    if invite_id >= DOUBLES_ID_BASE:
+        return doubles_accept(invite_id - DOUBLES_ID_BASE)
     me = session["username"]
     now = time.time()
     with db() as conn:
@@ -3570,6 +5071,8 @@ def invite_decline(invite_id):
     the sender (INVITE_DECLINE_LIMIT in a row locks them out for INVITE_LOCK_SECONDS)."""
     if not csrf_ok():
         return jsonify(error="bad csrf token"), 400
+    if invite_id >= DOUBLES_ID_BASE:
+        return doubles_decline(invite_id - DOUBLES_ID_BASE)
     me = session["username"]
     now = time.time()
     with db() as conn:
@@ -3733,7 +5236,7 @@ def pick_practice_question_ids(conn, subject, syllabus, chapters, amount):
     chapters None or empty = every chapter, mixed at random.
     chapters = a list: the amount is split equally between them, and the questions stay
     grouped by chapter, in the order the chapters were chosen (random inside each chapter)."""
-    base, args = "FROM questions WHERE subject = ?", [subject]
+    base, args = "FROM questions WHERE subject = ? AND image_path NOT LIKE 'formula/%'", [subject]
     if syllabus != "JE":
         base += " AND grade = ?"
         args.append(int(syllabus))
@@ -3912,7 +5415,7 @@ def practice_chapters():
     syllabus = request.args.get("syllabus", DEFAULT_SYLLABUS)
     if subject not in SUBJECTS or syllabus not in SYLLABI:
         return jsonify(error="bad request"), 400
-    sql, args = "SELECT chapter, COUNT(*) AS n FROM questions WHERE subject = ?", [subject]
+    sql, args = "SELECT chapter, COUNT(*) AS n FROM questions WHERE subject = ? AND image_path NOT LIKE 'formula/%'", [subject]
     if syllabus != "JE":
         sql += " AND grade = ?"
         args.append(int(syllabus))
@@ -4947,11 +6450,11 @@ def daily_for(conn, day):
         return row
     cutoff = (date.fromisoformat(day) - timedelta(days=DAILY_NO_REPEAT_DAYS)).isoformat()
     pick = conn.execute(
-        "SELECT id FROM questions WHERE id NOT IN "
+        "SELECT id FROM questions WHERE image_path NOT LIKE 'formula/%' AND id NOT IN "
         "(SELECT question_id FROM daily_challenges WHERE day >= ?) ORDER BY RANDOM() LIMIT 1",
         (cutoff,)).fetchone()
     if pick is None:        # every question was used within the window: allow a repeat
-        pick = conn.execute("SELECT id FROM questions ORDER BY RANDOM() LIMIT 1").fetchone()
+        pick = conn.execute("SELECT id FROM questions WHERE image_path NOT LIKE 'formula/%' ORDER BY RANDOM() LIMIT 1").fetchone()
     if pick is None:
         return None
     # OR IGNORE: if two players are the first to ask at the same moment, the first one's
@@ -5135,6 +6638,16 @@ def add_xp(conn, username, amount, league=True):
     league_tick(conn)
     conn.execute("UPDATE users SET xp = xp + ?, league_xp = league_xp + ? WHERE username = ?",
                  (amount, amount if league else 0, username))
+
+
+def deduct_xp(conn, username, amount):
+    """Takes XP off (doubles tab-away penalty). add_xp only pays; this is its opposite. The all-time XP and this week's
+    league XP stop at 0, so a profile never shows a negative total."""
+    if amount <= 0:
+        return
+    league_tick(conn)
+    conn.execute("UPDATE users SET xp = MAX(0, xp - ?), league_xp = MAX(0, league_xp - ?) WHERE username = ?",
+                 (amount, amount, username))
 
 
 def league_info(conn):
@@ -5514,6 +7027,9 @@ _lobby_rooms = {}        # code -> {sid: username}
 _duel_hidden = {}        # (code, username) -> set of sids whose tab is hidden
 _duel_keys = {}          # (code, sid) -> fingerprint of the last state sent
 _lobby_keys = {}         # (code, sid) -> fingerprint of the last lobby payload sent
+_dbl_rooms = {}          # doubles match code -> {sid: username}
+_dbl_keys = {}           # (code, sid) -> fingerprint of the last doubles state sent
+_dbl_hidden = {}         # (doubles code, username) -> set of sids whose tab is hidden
 _invite_keys = {}        # username -> fingerprint of the pending invites last sent
 _unread_last = {}        # username -> last unread count sent
 _rt_started = False
@@ -5534,6 +7050,9 @@ def _state_fingerprint(state):
     for key in ("my_reaction", "opp_reaction"):
         r = out.get(key)
         out[key] = r.get("id") if r else None
+    rx = out.get("reactions")                      # doubles: {username: {id, key, age}}
+    if rx is not None:
+        out["reactions"] = {u: r.get("id") for u, r in rx.items()}
     return _fp(out)
 
 
@@ -5604,6 +7123,30 @@ def _apply_away(code, user):
                 set_away(conn, d, user, hidden)
     except Exception:
         app.logger.exception("could not update the away flag for %s", user)
+
+
+def _apply_doubles_away(code, user):
+    """Recompute the doubles player's away flag from ALL their tabs (one hidden tab still counts)."""
+    with _rt_lock:
+        hidden = bool(_dbl_hidden.get((code, user)))
+    try:
+        with db() as conn:
+            d = conn.execute("SELECT * FROM doubles_matches WHERE code = ?", (code,)).fetchone()
+            if d is not None and d["status"] == "playing":
+                doubles_set_away(conn, d["id"], user, hidden)
+    except Exception:
+        app.logger.exception("could not update the doubles away flag for %s", user)
+
+
+def _forget_dbl_hidden(code, sid=None):
+    """Forget the hidden-tab record of one socket (sid) or, with no sid, of the whole match. Needs _rt_lock."""
+    for key in [k for k in _dbl_hidden if k[0] == code]:
+        if sid is None:
+            _dbl_hidden.pop(key, None)
+            continue
+        _dbl_hidden[key].discard(sid)
+        if not _dbl_hidden[key]:
+            _dbl_hidden.pop(key, None)
 
 
 def _drop_duel_sid(code, sid):
@@ -5688,8 +7231,8 @@ def on_connect(*args):
 @socketio.on("disconnect")
 def on_disconnect(*args):
     sid = request.sid
-    user = duel_hit = lobby_hit = None
-    duel_still_here = False        # does this player still have another socket open in the same duel?
+    user = duel_hit = lobby_hit = dbl_hit = None
+    duel_still_here = dbl_still_here = False        # does this player still have another socket open in the same duel / doubles match?
     with _rt_lock:
         for name, sids in list(_user_sids.items()):
             if sid in sids:
@@ -5720,12 +7263,23 @@ def on_disconnect(*args):
                 if not members:
                     _lobby_rooms.pop(code, None)
                 break
+        for code, members in list(_dbl_rooms.items()):
+            if sid in members:
+                dbl_hit = (code, members.pop(sid))
+                _dbl_keys.pop((code, sid), None)
+                _forget_dbl_hidden(code, sid)
+                dbl_still_here = any(u == dbl_hit[1] for u in members.values())
+                if not members:
+                    _dbl_rooms.pop(code, None)
+                break
     # Recompute the away flag only while the player still has another tab in this duel. If this was
     # their last socket, leave the flag as it was: a hidden tab whose connection drops keeps its
     # away time (clearing it here let a dropped connection erase the penalty). It is cleared when
     # they rejoin with a visible tab (join_duel), or the duel forfeits them.
     if duel_hit and duel_still_here:
         _apply_away(*duel_hit)
+    if dbl_hit and dbl_still_here:                    # doubles: same rule (the flag stays when their last tab closes)
+        _apply_doubles_away(*dbl_hit)
     if lobby_hit:
         socketio.start_background_task(_cancel_abandoned_invite_lobby, *lobby_hit)
 
@@ -5759,6 +7313,39 @@ def on_join_duel(data):
         _duel_keys[(code, request.sid)] = _state_fingerprint(state)
     emit("state", state)
     _apply_away(code, me)
+
+
+@socketio.on("join_doubles")
+def on_join_doubles(data):
+    """The doubles match screen joins its room. Each player gets THEIR OWN state (their team's picks only)."""
+    me = _current_or_logout()
+    if me is None:
+        return
+    data = data if isinstance(data, dict) else {}
+    code = str(data.get("code") or "")
+    away = bool(data.get("away"))
+    with db() as conn:
+        d = conn.execute("SELECT * FROM doubles_matches WHERE code = ?", (code,)).fetchone()
+        mine = (conn.execute("SELECT team FROM doubles_players WHERE match_id = ? AND username = ?", (d["id"], me)).fetchone()
+                if d is not None else None)
+        if d is None or mine is None:
+            emit("doubles_gone", {})
+            return
+        doubles_touch(conn, d["id"], me)
+        state = doubles_state(conn, d, me)
+        chat = doubles_chat_history(conn, d["id"], mine["team"])
+    join_room("doubles-" + code)
+    with _rt_lock:
+        _dbl_rooms.setdefault(code, {})[request.sid] = me
+        hidden = _dbl_hidden.setdefault((code, me), set())
+        if away:
+            hidden.add(request.sid)
+        else:
+            hidden.discard(request.sid)
+        _dbl_keys[(code, request.sid)] = _state_fingerprint(state)
+    emit("state", state)
+    emit("doubles_chat_history", {"messages": chat})
+    _apply_doubles_away(code, me)
 
 
 @socketio.on("join_lobby")
@@ -5797,6 +7384,25 @@ def on_away(data):
         else:
             hidden.discard(request.sid)
     _apply_away(code, me)
+
+
+@socketio.on("doubles_away")
+def on_doubles_away(data):
+    """The doubles screen reports its tab going hidden / visible (same as "away" for 1v1)."""
+    me = _current_or_logout()
+    if me is None:
+        return
+    data = data if isinstance(data, dict) else {}
+    code = str(data.get("code") or "")
+    with _rt_lock:
+        if _dbl_rooms.get(code, {}).get(request.sid) != me:
+            return
+        hidden = _dbl_hidden.setdefault((code, me), set())
+        if bool(data.get("away")):
+            hidden.add(request.sid)
+        else:
+            hidden.discard(request.sid)
+    _apply_doubles_away(code, me)
 
 
 @socketio.on("ping")
@@ -5869,6 +7475,64 @@ def _tick_duels():
             with _rt_lock:
                 if not _duel_rooms.get(code):
                     _duel_rooms.pop(code, None)
+
+
+def _tick_doubles():
+    """Same job as _tick_duels for the doubles matches that have a page open: move the match by the clock, keep the
+    players' heartbeats, and push each player their own state when it changed."""
+    with _rt_lock:
+        rooms = {code: dict(members) for code, members in _dbl_rooms.items()}
+    for code, members in rooms.items():
+        gone, out, finished = [], [], False
+        try:
+            with db() as conn:
+                d = conn.execute("SELECT * FROM doubles_matches WHERE code = ?", (code,)).fetchone()
+                if d is None:
+                    gone = list(members)
+                    members = {}
+                else:
+                    names = {r["username"] for r in conn.execute(
+                        "SELECT username FROM doubles_players WHERE match_id = ?", (d["id"],))}
+                    keep = {}
+                    for sid, me in members.items():
+                        if me in names:
+                            keep[sid] = me
+                        else:
+                            gone.append(sid)
+                    members = keep
+                    if members:
+                        for me in set(members.values()):
+                            doubles_touch(conn, d["id"], me, min_interval=5)
+                            mark_user_seen(conn, me)
+                        d = doubles_advance(conn, code)
+                        finished = d["status"] == "finished"
+                        for sid, me in members.items():
+                            out.append((sid, doubles_state(conn, d, me)))
+        except Exception:
+            app.logger.exception("doubles realtime tick failed for %s", code)
+            continue
+        for sid in gone:
+            socketio.emit("doubles_gone", {}, to=sid)
+            with _rt_lock:
+                (_dbl_rooms.get(code) or {}).pop(sid, None)
+                _dbl_keys.pop((code, sid), None)
+                _forget_dbl_hidden(code, sid)
+        for sid, state in out:
+            fp = _state_fingerprint(state)
+            with _rt_lock:
+                if _dbl_keys.get((code, sid)) == fp:
+                    continue
+                _dbl_keys[(code, sid)] = fp
+            socketio.emit("state", state, to=sid)
+        if finished or not members:
+            with _rt_lock:
+                if finished:
+                    for sid in list(_dbl_rooms.get(code, {})):
+                        _dbl_keys.pop((code, sid), None)
+                    _dbl_rooms.pop(code, None)
+                    _forget_dbl_hidden(code)
+                elif not _dbl_rooms.get(code):
+                    _dbl_rooms.pop(code, None)
 
 
 def _tick_lobbies():
@@ -5949,6 +7613,7 @@ def _realtime_loop():
             # context so Flask can build those paths (there is no browser request here).
             with app.test_request_context("/"):
                 _tick_duels()
+                _tick_doubles()
                 _tick_lobbies()
                 _tick_users(do_invites=(tick % 2 == 0), do_unread=(tick % 10 == 0))
         except Exception:
@@ -6062,12 +7727,18 @@ def admin_home():
             "new_flags": one("SELECT COUNT(*) FROM cheat_flags WHERE status = 'new'"),
             "new_reports": one("SELECT COUNT(*) FROM cheat_flags WHERE status = 'new' AND kind = 'report'"),
             "new_question_reports": one("SELECT COUNT(*) FROM question_reports WHERE status = 'new'"),
+            "new_doubles_reports": one("SELECT COUNT(*) FROM doubles_reports WHERE status = 'new'"),
             "flagged_week": one("SELECT COUNT(DISTINCT username) FROM cheat_flags "
                                 "WHERE created_at >= datetime('now', '-7 days')"),
             "banned": one("SELECT COUNT(*) FROM users WHERE banned = 1"),
         }
+        doubles_reports = conn.execute(
+            """SELECT r.id, r.target, r.reporter, r.relation, r.reason, r.status, r.created_at, m.code
+               FROM doubles_reports r LEFT JOIN doubles_matches m ON m.id = r.match_id
+               ORDER BY (r.status = 'new') DESC, r.id DESC LIMIT 50""").fetchall()
     return render_template("admin.html", players=players, summary=summary, filters=filters,
-                           kinds=FLAG_KINDS, statuses=FLAG_STATUSES, limit=PLAYER_LIMIT)
+                           kinds=FLAG_KINDS, statuses=FLAG_STATUSES, limit=PLAYER_LIMIT,
+                           doubles_reports=doubles_reports, reason_names=DOUBLES_REASON_NAMES)
 
 
 @app.route("/admin/questions")
@@ -6157,8 +7828,10 @@ def admin_player(username):
     with db() as conn:
         user = conn.execute("SELECT username, grade, xp, is_admin, banned, ban_reason, banned_at, "
                             "banned_by FROM users WHERE username = ?", (username,)).fetchone()
-        has_flags = conn.execute("SELECT 1 FROM cheat_flags WHERE username = ? OR reporter = ?",
-                                 (username, username)).fetchone()
+        has_flags = (conn.execute("SELECT 1 FROM cheat_flags WHERE username = ? OR reporter = ?",
+                                  (username, username)).fetchone()
+                     or conn.execute("SELECT 1 FROM doubles_reports WHERE target = ? OR reporter = ?",
+                                     (username, username)).fetchone())
         if user is None and not has_flags:
             abort(404)                     # (a deleted user still shows if they have flags)
         st = conn.execute(
@@ -6201,6 +7874,12 @@ def admin_player(username):
             (username,)).fetchone()[0]
         actions = conn.execute("SELECT admin, action, reason, created_at FROM admin_log "
                                "WHERE target = ? ORDER BY id DESC LIMIT 20", (username,)).fetchall()
+        doubles_reports = conn.execute(
+            """SELECT r.id, r.reporter, r.relation, r.reason, r.status, r.reviewed_by, r.reviewed_at, r.created_at, m.code
+               FROM doubles_reports r LEFT JOIN doubles_matches m ON m.id = r.match_id
+               WHERE r.target = ? ORDER BY r.id DESC LIMIT 100""", (username,)).fetchall()
+        doubles_reports_made = conn.execute("SELECT COUNT(*) FROM doubles_reports WHERE reporter = ?",
+                                            (username,)).fetchone()[0]
         ratings = rating_summary(conn, username) if user is not None else []
         # raw counts: admins see every follow, including ones with banned players
         follows = {"followers": conn.execute("SELECT COUNT(*) FROM follows WHERE followee = ?",
@@ -6213,6 +7892,8 @@ def admin_player(username):
                            flag_counts=flag_counts, status=status, statuses=FLAG_STATUSES,
                            reports_made=reports_made, reports_made_total=reports_made_total,
                            actions=actions, is_me=username == session["username"],
+                           doubles_reports=doubles_reports, doubles_reports_made=doubles_reports_made,
+                           reason_names=DOUBLES_REASON_NAMES,
                            ratings=ratings,
                            subjects=SUBJECTS, elo_floor=ELO_FLOOR)
 
@@ -6364,6 +8045,32 @@ def admin_review(username):
     return back_to_player(username)
 
 
+@app.route("/admin/player/<username>/doubles-review", methods=["POST"])
+@admin_required
+def admin_doubles_review(username):
+    """Mark doubles reports about this player as reviewed or dismissed: the ticked ones (ids), else all the new ones."""
+    verify_csrf()
+    action = request.form.get("action", "reviewed")
+    if action not in ("reviewed", "dismissed"):
+        abort(400)
+    ids = [int(x) for x in request.form.getlist("ids") if x.isdigit()][:200]
+    sql = ("UPDATE doubles_reports SET status = ?, reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP "
+           "WHERE target = ?")
+    params = [action, session["username"], username]
+    if ids:
+        sql += f" AND id IN ({','.join('?' * len(ids))})"; params += ids
+    else:
+        sql += " AND status = 'new'"
+    with db() as conn:
+        cur = conn.execute(sql, params)
+        if cur.rowcount:
+            log_admin(conn, "review_doubles_reports", username, f"{cur.rowcount} doubles report(s) marked {action}")
+            flash(f"{cur.rowcount} doubles report(s) marked {action}.")
+        else:
+            flash("Nothing to update.")
+    return back_to_player(username)
+
+
 def duel_detail(conn, lobby_id):
     """Everything known about one duel. While its lobby still exists (about a day) that
     includes the questions and every answer; after that only the saved summary is left."""
@@ -6510,4 +8217,4 @@ if __name__ == "__main__":
     # through a tunnel or hosting it: debug mode lets visitors run code.
     # One process only: the rooms and the realtime loop live in memory.
     socketio.run(app, host="127.0.0.1", port=5000, debug=False,
-                 allow_unsafe_werkzeug=True)
+                 allow_unsafe_werkzeug=True)

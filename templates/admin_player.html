@@ -160,6 +160,41 @@
 </section>
 
 <section class="panel">
+  <h2>Doubles reports about this player</h2>
+  {% if doubles_reports_made %}<p class="muted">This player has made {{ doubles_reports_made }} doubles {{ 'report' if doubles_reports_made == 1 else 'reports' }} of their own.</p>{% endif %}
+  {% if doubles_reports %}
+  <form method="post" action="{{ url_for('admin_doubles_review', username=username) }}">
+    {{ m.csrf() }}
+    <div class="tablewrap">
+      <table class="t">
+        <thead><tr><th></th><th>Who</th><th>Reason</th><th>Reported by</th><th>Match</th><th>Status</th><th>When (UTC)</th></tr></thead>
+        <tbody>
+          {% for r in doubles_reports %}
+          <tr>
+            <td><input type="checkbox" name="ids" value="{{ r.id }}" aria-label="Select doubles report {{ r.id }}"></td>
+            <td>{{ 'Their teammate' if r.relation == 'teammate' else 'A rival' }}</td>
+            <td>{{ reason_names.get(r.reason, r.reason) }}</td>
+            <td>{{ m.player(r.reporter) }}</td>
+            <td>{{ r.code or '–' }}</td>
+            <td>{{ m.status_tag(r.status) }}{% if r.reviewed_by %}<br><span class="muted">{{ r.reviewed_by }}, {{ r.reviewed_at[:10] }}</span>{% endif %}</td>
+            <td>{{ r.created_at[:16] }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="muted">Tick some reports, or tick none to apply to all of this player's new ones.</p>
+    <div class="btn-row">
+      <button class="btn" type="submit" name="action" value="reviewed">Mark reviewed</button>
+      <button class="btn ghost" type="submit" name="action" value="dismissed">Dismiss</button>
+    </div>
+  </form>
+  {% else %}
+    <p>None.</p>
+  {% endif %}
+</section>
+
+<section class="panel">
   <h2>Reports made by this player</h2>
   {% if reports_made %}
     <p>{{ reports_made_total }} in total. A player who reports many people is worth a look too.</p>

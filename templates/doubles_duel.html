@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="{{ theme }}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Doubles</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;800&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/game.css') }}?v=4">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/vs-intro.css') }}?v=6">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/round-card.css') }}?v=2">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/count-reel.css') }}?v=1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile-fix.css') }}?v=1">
+    <style>
+      .stage > .feedback, .duel-notes .feedback { min-height: 0; margin: 0; line-height: 1.3; }
+      .duel-notes { margin: -2px 0 8px; }
+      .duel-notes .feedback:empty { display: none; }
+      .duel-notes:not(:has(.feedback:not(:empty))) { display: none; }
+      body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+      #question_img { pointer-events: none; -webkit-user-drag: none; }
+      @media print { #questionBox { display: none !important; } }
+      #questionBox .btn-row .navbtn { min-height: 48px; padding: 0 20px; font-size: 18px; }
+
+      /* the two players of a team sit side by side (scorebar) */
+      .scorebar .avs { display: inline-flex; flex: none; align-self: center; }
+      .scorebar .avs .av + .av { margin-left: -10px; }
+      .scorebar .name { min-width: 0; }
+
+      /* 10 s option lock at the start of every question */
+      .dl-banner { position: relative; display: flex; align-items: center; gap: 10px; margin: 12px 0 0; padding: 13px 16px 15px; overflow: hidden;
+        background: var(--surface); border: 1px solid var(--border); border-radius: 12px; color: var(--muted); font-size: 15px; font-weight: 500; }
+      .dl-banner[hidden] { display: none; }
+      .dl-banner .dl-lockico { flex: none; width: 17px; height: 17px; color: var(--muted); }
+      .dl-banner .dl-count { margin-left: auto; color: var(--text); font: 700 17px var(--font-display); font-variant-numeric: tabular-nums; }
+      .dl-banner::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--accent);
+        transform-origin: left center; transform: scaleX(var(--p, 1)); transition: transform 0.25s linear; }
+      .opt .dl-lockico { display: none; }
+      .opt.dl-locked { position: relative; opacity: 0.5; filter: saturate(0.6); cursor: not-allowed; }
+      .opt.dl-locked .dl-lockico { display: block; position: absolute; right: 12px; top: 50%; width: 20px; height: 20px; margin-top: -10px; color: var(--muted, #aaa); }
+      #timer.urgent { color: var(--bad); }
+
+      /* team picking: YELLOW = proposed by you or your teammate, not final yet. The solid accent fill = your team's final answer. */
+      .options { margin-top: 16px; }
+      .opt { position: relative; padding-bottom: 14px; }
+      .opt .opt-who { position: absolute; left: 0; right: 0; bottom: 4px; font: 600 11px/1 var(--font-body); letter-spacing: .05em;
+        text-transform: uppercase; opacity: .85; pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 6px; }
+      .opt.tentative { background: rgba(245, 197, 66, .32); border: 2px dashed #f5c542; color: var(--text); }
+      .opt.tentative:disabled { opacity: 1; }
+      .opt.picked { background: #f5c542; border: 2px solid #f5c542; color: #1a1a1a; }          /* locked in: fully yellow */
+      .opt.clash { animation: dbl-clash .45s ease-in-out 2; }
+      @keyframes dbl-clash { 0%, 100% { transform: none; } 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+      #teamNote { margin: 12px 0 0; text-align: center; color: var(--muted); font-size: 15px; min-height: 1.3em; }
+      #teamNote.clash { color: #f5c542; font-weight: 600; }
+
+      /* V/S intro with two players per side: the two pictures overlap ("merge") like the pair in the scorebar */
+      .vs-name .av.av-team { width: auto; height: auto; border-radius: 0; overflow: visible; box-shadow: none; gap: 0; flex-wrap: nowrap; }
+      .vs-name .av.av-team img { --d: clamp(60px, min(9vw, 14vh), 124px); width: var(--d); height: var(--d); border-radius: 50%; object-fit: cover; display: block; position: relative;
+        box-shadow: 0 0 0 3px var(--accent), 0 0 26px color-mix(in srgb, var(--accent) 45%, transparent); }
+      .vs-name .av.av-team img + img { margin-left: calc(var(--d) * -0.34); z-index: 1; }
+      .vs-name.r .av.av-team img { box-shadow: 0 0 0 3px var(--rival), 0 0 26px color-mix(in srgb, var(--rival) 45%, transparent); }
+      /* each player's own stats (league + Elo tier), one after the other: left team on the left, right team on the right */
+      .vs-team-stats { gap: 6px; margin-top: 12px; }
+      .vs-team-stats .vs-chip { min-width: min(clamp(190px, 21vw, 290px), 100%); padding-top: 5px; padding-bottom: 5px; }
+      .vs-team-stats .vs-chip:nth-child(odd):not(:first-child) { margin-top: 8px; }    /* a little air between the two players */
+      .vs-team-stats .vs-chip .lg-icon { width: min(30px, 4.6vh); height: min(34px, 5.2vh); }
+      .vs-team-stats .vs-chip .el-icon { width: min(34px, 5vh); height: min(34px, 5vh); }
+      .vs-team-stats .vs-chip .t { min-width: 0; }
+      .vs-team-stats .vs-chip .t small { text-transform: none; letter-spacing: .03em; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .vs-team-stats .vs-chip .t b { font-size: clamp(16px, min(2.1vw, 3.6vh), 26px); }
+      @media (max-width: 640px), (max-height: 560px) {
+        .vs-name .av.av-team img { --d: 56px; }
+        .vs-team-stats { gap: 4px; margin-top: 6px; }
+        .vs-team-stats .vs-chip, .vs-name.r .vs-team-stats .vs-chip { min-width: 0; padding-top: 3px; padding-bottom: 3px; gap: 8px; }
+        .vs-team-stats .vs-chip:nth-child(odd):not(:first-child) { margin-top: 5px; }
+        .vs-team-stats .vs-chip .lg-icon { width: 22px; height: 25px; }
+        .vs-team-stats .vs-chip .el-icon { width: 25px; height: 25px; }
+        .vs-team-stats .vs-chip .t b { font-size: 15px; }
+        .vs-team-stats .vs-chip .t small { font-size: 10px; }
+      }
+
+      /* team chat: docked on the left (wide screens); a Chat button + panel in the corner on narrow ones */
+      .dbl-chat { position: fixed; left: 16px; top: 24px; bottom: 24px; width: 280px; z-index: 50; display: flex; flex-direction: column;
+        background: var(--surface); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; }
+      .dbl-chat, .dbl-chat * { -webkit-user-select: text; user-select: text; }
+      .dbl-chat-h { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+      .dbl-chat-h b { font: 700 16px var(--font-display); }
+      .dbl-chat-h span { color: var(--muted); font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .dbl-chat-x { display: none; margin-left: auto; background: none; border: 0; color: var(--muted); font-size: 24px; line-height: 1; cursor: pointer; padding: 0 4px; }
+      .dbl-chat-log { list-style: none; margin: 0; padding: 12px; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+      .dbl-chat-log:empty::before { content: "Only you and your teammate can see this chat."; color: var(--muted); font-size: 14px; text-align: center; margin: auto 8px; }
+      .dbl-msg { max-width: 88%; align-self: flex-start; padding: 8px 12px; border-radius: 14px 14px 14px 4px; background: var(--bg); border: 1px solid var(--border);
+        font-size: 15px; line-height: 1.35; overflow-wrap: anywhere; }
+      .dbl-msg b { display: block; margin-bottom: 2px; font: 700 12px var(--font-body); color: var(--muted); }
+      .dbl-msg.me { align-self: flex-end; border-radius: 14px 14px 4px 14px; background: color-mix(in srgb, var(--accent) 22%, var(--surface)); border-color: var(--accent); }
+      .dbl-chat-note { margin: 0; padding: 0 14px 6px; color: var(--bad); font-size: 13px; }
+      .dbl-chat-note[hidden] { display: none; }
+      .dbl-chat-send { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--border); }
+      .dbl-chat-send input { flex: 1; min-width: 0; min-height: 42px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: 500 15px var(--font-body); }
+      .dbl-chat-send input:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
+      .dbl-chat-send button { min-height: 42px; padding: 0 16px; border-radius: 12px; border: 0; background: var(--accent); color: var(--bg); font: 600 15px var(--font-body); cursor: pointer; }
+      .dbl-chat-send button:disabled { opacity: .5; cursor: not-allowed; }
+      .dbl-chat-toggle { display: none; position: fixed; left: 12px; bottom: 12px; z-index: 60; }
+      .dbl-chat-toggle #chatBadge { display: inline-grid; place-items: center; min-width: 20px; height: 20px; margin-left: 6px; padding: 0 6px; border-radius: 10px; background: var(--accent); color: var(--bg); font: 700 12px var(--font-body); }
+      .dbl-chat-toggle #chatBadge[hidden] { display: none; }
+      /* wide: the game moves right of the chat (and stays centred when there is room) */
+      @media (min-width: 1000px) {
+        .center-page .stage { --cl: max(324px, calc((100vw - 1100px) / 2)); margin-left: var(--cl); margin-right: 16px; width: min(1100px, calc(100vw - var(--cl) - 16px)); }
+      }
+      @media (max-width: 999px) {
+        .dbl-chat { display: none; top: auto; bottom: 64px; left: 12px; right: 12px; width: auto; max-width: 420px; height: min(55vh, 380px); box-shadow: 0 20px 50px -20px rgba(0, 0, 0, .6); }
+        .dbl-chat.open { display: flex; }
+        .dbl-chat-x { display: block; }
+        .dbl-chat-toggle { display: inline-flex; align-items: center; }
+      }
+    </style>
+    <script src="{{ url_for('static', filename='js/socket.io.min.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/confetti.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/gsap.min.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/vs-intro.js') }}?v=9" defer></script>
+    <script src="{{ url_for('static', filename='js/round-card.js') }}?v=2" defer></script>
+    <script src="{{ url_for('static', filename='js/count-reel.js') }}?v=3" defer></script>
+    <script src="{{ url_for('static', filename='js/doubles-duel.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/grid-bg.js') }}" defer></script>
+</head>
+<body class="center-page">
+    {% include "_league_icons.html" %}
+    {% include "_elo_icons.html" %}
+    {% macro team_chips(users) %}<div class="vs-stats vs-team-stats">{% for u in users %}{% set c = vs_cards.get(u) %}
+          <span class="vs-chip lg-{{ c.league_tier }}"><svg class="lg-icon" viewBox="0 0 64 72" aria-hidden="true"><use href="#lg-{{ c.league_tier }}"/></svg><span class="t"><small>{{ u }} &middot; League</small><b>{{ c.league_name }}</b></span></span>
+          <span class="vs-chip el-{{ c.elo.tier }}">{% if c.elo.ranked %}<svg class="el-icon" viewBox="0 0 64 64" aria-hidden="true"><use href="#el-{{ c.elo.tier }}"/></svg>{% endif %}<span class="t"><small>{{ u }} &middot; {{ c.elo.subject|capitalize }} tier</small><b>{{ c.elo.tier_name if c.elo.ranked else 'Unranked' }}</b></span></span>{% endfor %}
+        </div>{% endmacro %}
+    <script>
+        const CODE = {{ code | tojson }};
+        const ME = {{ me | tojson }};
+    </script>
+
+    {# cinematic V/S intro: your team on the left, the rival team on the right (two pictures per side) #}
+    <div id="vsIntro" class="vs" aria-hidden="true" hidden>
+      <div class="vs-stage">
+        <div class="vs-half l"></div>
+        <div class="vs-half r"></div>
+        <div class="vs-streaks"></div>
+        <div class="vs-letters"><span class="vs-l vs-v">V</span><span class="vs-l vs-s">S</span></div>
+        <div class="vs-name l"><div class="av av-team">{% for u in my_team %}<img src="{{ avatar_url(u) }}" alt="">{% endfor %}</div><div class="vs-id"><small>Your team</small><b id="vsMe"></b></div>{{ team_chips(my_team) }}</div>
+        <div class="vs-name r"><div class="av av-team">{% for u in opp_team %}<img src="{{ avatar_url(u) }}" alt="">{% endfor %}</div><div class="vs-id"><small>Rival team</small><b id="vsOpp"></b></div>{{ team_chips(opp_team) }}</div>
+      </div>
+      <div class="vs-flash"></div>
+    </div>
+
+    {# round title card: shown at the end of the answer reveal #}
+    <div id="roundCard" class="rc" aria-hidden="true" hidden>
+      <div class="rc-stage">
+        <div class="rc-half l"></div>
+        <div class="rc-half r"></div>
+        <div class="rc-center">
+          <div class="rc-label" id="rcLabel">Round</div>
+          <div class="rc-num" id="rcNum">2</div>
+          <div class="rc-score">
+            <span class="rc-side l"><small id="rcMe"></small><b id="rcMyScore">0</b></span>
+            <span class="rc-dash">:</span>
+            <span class="rc-side r"><b id="rcOppScore">0</b><small id="rcOpp"></small></span>
+          </div>
+        </div>
+      </div>
+      <div class="rc-flash"></div>
+    </div>
+
+    {# question-count reel: lands on the real number near the end of the countdown #}
+    <div id="countReel" class="cr" aria-hidden="true" hidden>
+      <div class="cr-stage">
+        <div class="cr-label">This duel has</div>
+        <div class="cr-window"><div class="cr-strip" id="crStrip"></div></div>
+        <div class="cr-unit">questions</div>
+      </div>
+      <div class="cr-flash"></div>
+    </div>
+
+
+    {# team chat: the server only ever sends these messages to the two players of this team #}
+    <aside id="chat" class="dbl-chat" aria-label="Team chat">
+      <header class="dbl-chat-h"><b>Team chat</b><span>{% if my_team|length > 1 %}with {{ my_team[1] }}{% endif %}</span><button id="chatClose" class="dbl-chat-x" type="button" aria-label="Close chat">&times;</button></header>
+      <ol id="chatLog" class="dbl-chat-log" aria-live="polite"></ol>
+      <p id="chatNote" class="dbl-chat-note" role="alert" hidden></p>
+      <div class="dbl-chat-send">
+        <input id="chatInput" type="text" maxlength="200" autocomplete="off" placeholder="Message your team" aria-label="Message your team">
+        <button id="chatSend" type="button">Send</button>
+      </div>
+    </aside>
+    <button id="chatToggle" class="navbtn dbl-chat-toggle" type="button" aria-controls="chat" aria-expanded="false">Chat<span id="chatBadge" hidden></span></button>
+
+    <main class="stage">
+      <header class="scorebar">
+        <div class="player"><span class="avs">{% for u in my_team %}{{ avatar_img(u, 'xs') }}{% endfor %}</span><span class="name" id="meName">{{ my_label }}</span><span class="pts" id="myScore">0</span></div>
+        <div class="mid"><span id="qLabel">&nbsp;</span><span id="timer"></span></div>
+        <div class="player right"><span class="pts" id="oppScore">0</span><span class="name" id="oppName">{{ opp_label }}</span><span class="avs">{% for u in opp_team %}{{ avatar_img(u, 'xs') }}{% endfor %}</span></div>
+      </header>
+
+      <section id="countdownBox" class="bigcard">
+        <p>Get ready</p>
+        <h1 id="countdown" class="big">...</h1>
+      </section>
+
+      <section id="questionBox" hidden>
+        <div class="duel-notes">
+          <p id="awayNote" class="feedback" aria-live="polite"></p>
+          <p id="feedback" class="feedback" aria-live="polite"></p>
+        </div>
+        <div class="board"><img id="question_img" alt="The question" draggable="false"></div>
+        <p id="lockNote" class="dl-banner" role="status" hidden><svg class="dl-lockico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2" fill="currentColor"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span class="dl-label">Options unlock in</span><span class="dl-count"><b id="lockLeft">10</b>s</span></p>
+        <div class="options" role="group" aria-label="Answer options">
+          {% for c in ['a','b','c','d'] %}
+          <button class="opt" data-choice="{{ c }}" type="button"><span class="opt-t">{{ c|upper }}</span><span class="opt-who" aria-hidden="true"></span><svg class="dl-lockico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2" fill="currentColor"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+          {% endfor %}
+        </div>
+        <p id="teamNote" role="status" aria-live="polite"></p>
+        <div class="btn-row" style="margin-top:16px">
+          <button id="soundBtn" class="navbtn" type="button">Sound: On</button>
+          <button id="reactBtn" class="navbtn" type="button" aria-expanded="false" aria-controls="reactTray">React</button>
+          {% include "_doubles_report.html" %}
+        </div>
+        <div id="reactTray" class="reactions" hidden>
+          <div class="react-group" role="group" aria-label="Emoji reactions">
+            <button class="react emoji" data-react="thumbs" type="button" aria-label="Thumbs up">&#128077;</button>
+            <button class="react emoji" data-react="fire" type="button" aria-label="Fire">&#128293;</button>
+            <button class="react emoji" data-react="cool" type="button" aria-label="Cool">&#128526;</button>
+            <button class="react emoji" data-react="wow" type="button" aria-label="Surprised">&#128558;</button>
+            <button class="react emoji" data-react="sweat" type="button" aria-label="Nervous">&#128517;</button>
+            <button class="react emoji" data-react="clap" type="button" aria-label="Clap">&#128079;</button>
+          </div>
+          <div class="react-group" role="group" aria-label="Quick messages">
+            <button class="react" data-react="gg" type="button">GG</button>
+            <button class="react" data-react="skip" type="button">Let's Skip!</button>
+            <button class="react" data-react="skipit" type="button">Skip it?</button>
+            <button class="react" data-react="nice" type="button">Nice one!</button>
+            <button class="react" data-react="know" type="button">Do you know this one?</button>
+            <button class="react" data-react="idea" type="button">No idea</button>
+            <button class="react" data-react="tough" type="button">Tough one!</button>
+            <button class="react" data-react="fast" type="button">Too fast!</button>
+            <button class="react" data-react="how" type="button">How?!</button>
+            <button class="react" data-react="bad" type="button">My bad</button>
+            <button class="react" data-react="yes" type="button">Yes!</button>
+            <button class="react" data-react="no" type="button">No</button>
+          </div>
+        </div>
+      </section>
+
+      <p id="conn" class="conn" hidden>Connection problem. Trying again...</p>
+    </main>
+</body>
+</html>

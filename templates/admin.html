@@ -7,6 +7,7 @@
 <div class="cards">
   <div class="stat"><b>{{ summary.new_flags }}</b>Unreviewed flags</div>
   <div class="stat"><b>{{ summary.new_reports }}</b>Unreviewed reports</div>
+  <div class="stat"><b>{{ summary.new_doubles_reports }}</b>Unreviewed doubles reports</div>
   <a class="stat" href="{{ url_for('admin_questions') }}" style="display:block;text-decoration:none;color:inherit"><b>{{ summary.new_question_reports }}</b>Reported questions</a>
   <div class="stat"><b>{{ summary.flagged_week }}</b>Players flagged in the last 7 days</div>
   <div class="stat"><b>{{ summary.banned }}</b>Banned players</div>
@@ -40,6 +41,33 @@
     <button class="btn" type="submit">Filter</button>
     <a class="btn ghost" href="{{ url_for('admin_home') }}">Reset</a>
   </form>
+</section>
+
+<section class="panel">
+  <h2>Doubles reports</h2>
+  <p class="muted">Players reporting their teammate or a rival in a 2v2. Newest unreviewed first (latest 50). Open the player to review them.</p>
+  {% if doubles_reports %}
+  <div class="tablewrap">
+    <table class="t">
+      <thead><tr><th>Reported player</th><th>Who</th><th>Reason</th><th>Reported by</th><th>Match</th><th>Status</th><th>When (UTC)</th></tr></thead>
+      <tbody>
+        {% for r in doubles_reports %}
+        <tr>
+          <td>{{ m.player(r.target) }}</td>
+          <td>{{ 'Teammate' if r.relation == 'teammate' else 'Rival' }}</td>
+          <td>{{ reason_names.get(r.reason, r.reason) }}</td>
+          <td>{{ m.player(r.reporter) }}</td>
+          <td>{{ r.code or '–' }}</td>
+          <td>{{ m.status_tag(r.status) }}</td>
+          <td>{{ r.created_at[:16] }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p>No doubles reports yet.</p>
+  {% endif %}
 </section>
 
 <section class="panel">

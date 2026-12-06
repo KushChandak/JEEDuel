@@ -1,0 +1,35 @@
+/* Small "Skills required / Improves" panel at the bottom right of a mode card.
+   It is positioned over the card's button row (position: absolute), so it adds NO height:
+   the cards and their buttons keep their original size. It rises into the gap above the buttons. */
+.btn-row:has(> .skills) { position: relative; }
+.btn-row > .skills {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  margin: 0;
+  min-width: 168px;
+  padding: 8px 14px 9px;
+  background: color-mix(in srgb, var(--surface) 70%, var(--bg));
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  text-align: left;
+  font-family: var(--font-body);
+}
+.skills-t { margin: 0 0 3px; color: var(--muted); font-size: 13px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; line-height: 1.3; }
+.skills ul { margin: 0; padding: 0; list-style: none; }
+.skills li { position: relative; padding-left: 17px; color: var(--text); font-size: 16px; font-weight: 500; line-height: 1.4; }
+.skills li::before {          /* the pointer */
+  content: ""; position: absolute; left: 1px; top: 50%; margin-top: -5px;
+  border-left: 8px solid var(--accent); border-top: 5px solid transparent; border-bottom: 5px solid transparent;
+}
+/* Special duels: shorter cards, and the button + skills panel of both cards on the same bottom line.
+   The card becomes a column: the button row is pushed to the bottom (margin-top: auto), so both cards line up
+   whatever the length of their text; padding-top keeps the panel clear of the description. */
+.modes.tight .card.mode { display: flex; flex-direction: column; padding-bottom: 18px; }
+.modes.tight .card.mode .mode-icon { align-self: flex-start; }
+.modes.tight .btn-row { margin-top: auto; padding-top: 36px; }
+.modes.tight .card.mode > p { margin-bottom: 0; }
+@media (max-width: 560px) { .btn-row > .skills { min-width: 0; } }
+
+/* phones and small tablets: no skills panel */
+@media (max-width: 859.98px) { .skills, .btn-row > .skills { display: none !important; } }

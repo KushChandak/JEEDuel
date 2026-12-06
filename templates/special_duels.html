@@ -10,23 +10,59 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/game.css') }}?v=4">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/duel-setup.css') }}?v=3">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/practice_modes.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/skills-panel.css') }}?v=4">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile-fix.css') }}?v=1">
     <script src="{{ url_for('static', filename='js/grid-bg.js') }}" defer></script>
 </head>
   <body>
     {% include "_nav.html" %}
 
+    {# icons used by the cards and by their background art (one copy each, drawn with <use>) #}
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+      <defs>
+        {# Formula rapid fire: a stopwatch with a lightning bolt in it #}
+        <symbol id="ic-formula" viewBox="0 0 64 64">
+          <circle cx="32" cy="36" r="21"/>
+          <path d="M26 5h12M32 5v10"/>
+          <path d="m49 17 4-4"/>
+          <path d="M35 24 26 37h7l-2 9 10-14h-7z"/>
+        </symbol>
+        {# Doubles: a pair of players on each side, a dotted line between the two teams #}
+        <symbol id="ic-doubles" viewBox="0 0 64 64">
+          <g transform="translate(2 14) scale(.88)" stroke-width="4.6">
+            <circle cx="6" cy="8" r="5"/><path d="M0 28c.5-7 2.5-11 6-11"/>
+            <circle cx="16" cy="12" r="6"/><path d="M4 36c.8-9 5-14 12-14s11.2 5 12 14"/>
+          </g>
+          <g transform="translate(62 14) scale(-.88 .88)" stroke-width="4.6">
+            <circle cx="6" cy="8" r="5"/><path d="M0 28c.5-7 2.5-11 6-11"/>
+            <circle cx="16" cy="12" r="6"/><path d="M4 36c.8-9 5-14 12-14s11.2 5 12 14"/>
+          </g>
+          <path d="M32 10v44" stroke-dasharray="0.1 9"/>
+        </symbol>
+      </defs>
+    </svg>
+
     <h1>Special duels</h1>
     <p class="subtitle">Duels with a twist.</p>
 
     <main class="container modes-wrap">
-      <div class="modes">
-        <section class="card mode solo" aria-labelledby="spTitle">
+      <div class="modes tight">
+        <section class="card mode solo" aria-labelledby="rfTitle">
           <span class="mode-icon" aria-hidden="true">
-            <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M32 6l7.5 16.5 18 2-13.4 12.3 3.7 17.7L32 45.4 16.2 54.5l3.7-17.7L6.5 24.5l18-2z"/><path d="M52 4v8M48 8h8"/></svg>
+            <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-formula"/></svg>
           </span>
-          <h2 id="spTitle">Coming soon</h2>
-          <p>New duel modes are on the way. Nothing to play here yet.</p>
+          <h2 id="rfTitle">Formula rapid fire</h2>
+          <p>A fast duel on a 20 second timer, based on formulas only. Think quick, answer quicker.</p>
+          <div class="btn-row"><a class="btn" href="{{ url_for('formula_rapid') }}">Play</a><aside class="skills" aria-label="Skills required:"><p class="skills-t"> Required:</p><ul><li>Memory recall</li><li>Speed</li></ul></aside></div>
+        </section>
+
+        <section class="card mode bot" aria-labelledby="dbTitle">
+          <span class="mode-icon" aria-hidden="true">
+            <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><use href="#ic-doubles"/></svg>
+          </span>
+          <h2 id="dbTitle">Doubles</h2>
+          <p>Team up with a friend, or queue and get matched against a random team in a 2v2 duel.</p>
+          <div class="btn-row"><a class="btn blue" href="{{ url_for('doubles') }}">Play</a><aside class="skills" aria-label="Skills required:"><p class="skills-t"> Required:</p><ul><li>Trust</li><li>Teamwork</li></ul></aside></div>
         </section>
       </div>
     </main>

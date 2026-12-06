@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="{{ theme }}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Doubles result</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;800&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/game.css') }}?v=4">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/notebook.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/result.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/promo.css') }}?v=1">
+    <script src="{{ url_for('static', filename='js/notebook.js') }}" defer></script>
+    <style>
+      /* Result page timing: every .rs-rise block fades in at its own --d (ms). Always on, whatever the motion setting. */
+      html body .rs-rise { opacity: 0; animation: rsx-in 0.6s cubic-bezier(0.16, 1, 0.3, 1) both !important; animation-delay: var(--d, 0ms) !important; }
+      @keyframes rsx-in { from { opacity: 0; transform: translateY(22px); } to { opacity: 1; transform: none; } }
+      html body .rs-anim { transition: none !important; }
+    </style>
+  <script src="{{ url_for('static', filename='js/grid-bg.js') }}" defer></script>
+</head>
+<body class="rs-page">
+    {% include "_elo_icons.html" %}
+    {% include "_nav.html" %}
+{% macro tier_chip(c) %}{% if c.ranked %}<span class="rs-ptier el-{{ c.tier }}" title="{{ subject|capitalize }} tier"><svg class="el-icon sm" viewBox="0 0 64 64" aria-hidden="true"><use href="#el-{{ c.tier }}"/></svg>{{ c.tier_name }}</span>{% else %}<span class="rs-ptier unr" title="{{ subject|capitalize }} tier">Unranked</span>{% endif %}{% endmacro %}
+{# tier_progress: the bar + the five tier badges. shown = the tier whose bar is drawn (default: the player's tier now).
+   pre = the card BEFORE a promotion: tiers above `shown` stay empty, the tier you are leaving fills to the top. #}
+{% macro tier_progress(e, shown=none, pre=false) %}
+          {% set st = shown or e.tier %}
+          {% set cur = (e.segments | selectattr('tier', 'equalto', st) | first) %}
+          <div class="rs-eprog el-{{ st }}">
+            <div class="rs-barwrap">
+              <div class="rs-bar"><i class="rs-anim" style="width: {{ cur.before_pct }}%" data-to="{{ cur.after_pct }}"></i></div>
+              {% if cur.before_pct != cur.after_pct %}<span class="rs-bmark" style="left: {{ cur.before_pct }}%" title="Where you started"></span>{% endif %}
+            </div>
+          </div>
+
+          <div class="rs-tiers" aria-label="Rating tiers">
+            {% for sg in e.segments %}
+            <div class="rs-tier el-{{ sg.tier }}{{ ' cur' if sg.tier == st }}{{ ' reached' if sg.tier <= st }}">
+              <svg class="el-icon" viewBox="0 0 64 64" aria-hidden="true"><use href="#el-{{ sg.tier }}"/></svg>
+              <span class="rs-tbar"><i class="rs-anim" style="width: {{ sg.before_pct }}%" data-to="{{ (sg.after_pct if sg.tier <= st else sg.before_pct) if pre else sg.after_pct }}"></i></span>
+              <small>{{ sg.name }}</small>
+              <small class="rs-tlow">{{ sg.low }}+</small>
+            </div>
+            {% endfor %}
+          </div>
+{% endmacro %}
+{# the left half of the rating card. st = tier shown (0 = unranked). pre = before a promotion, post = after it (static numbers) #}
+{% macro elo_state(e, st, pre=false, post=false) %}
+          {% if post %}
+            {% if e.promoted %}<p class="rs-banner up">Promoted: {{ e.tier_before }} &rarr; {{ e.tier_name }}</p>
+            {% elif e.promo and e.promo.from == 0 %}<p class="rs-banner up">Ranked: {{ e.tier_name }}</p>{% endif %}
+          {% elif not pre %}
+            {% if e.ranked and e.promoted %}<p class="rs-banner up">Promoted: {{ e.tier_before }} &rarr; {{ e.tier_name }}</p>
+            {% elif e.ranked and e.demoted %}<p class="rs-banner down">Dropped: {{ e.tier_before }} &rarr; {{ e.tier_name }}</p>{% endif %}
+          {% endif %}
+
+          <div class="rs-elohead el-{{ st or e.tier }}">
+            {% if st %}<svg class="el-icon big" viewBox="0 0 64 64" role="img" aria-label="{{ ['', 'Aspirant', 'Challenger', 'Contender', 'Expert', 'Master'][st] }}"><use href="#el-{{ st }}"/></svg>{% endif %}
+            <div class="rs-elorow">
+              <div class="rs-ratingnum">
+                {% if not st %}<span class="unr">Unranked</span>
+                {% elif post %}<span>{{ e.rating }}</span>
+                {% else %}<span data-count="{{ e.rating }}" data-from="{{ e.before }}">{{ e.before }}</span>{% endif %}
+              </div>
+              {% if post %}<strong class="rs-delta {{ 'up' if e.delta > 0 else 'down' if e.delta < 0 else '' }}">{{ '+' if e.delta >= 0 }}{{ e.delta }}</strong>
+              {% else %}<strong class="rs-delta {{ 'up' if e.delta > 0 else 'down' if e.delta < 0 else '' }}" data-count="{{ e.delta }}" data-sign="1">0</strong>{% endif %}
+            </div>
+          </div>
+
+          {% if st %}
+          {{ tier_progress(e, st, pre) }}
+          {% else %}
+          {% set on_now = (e.games - 1) if pre else e.games %}
+          <div class="rs-place" aria-label="Rated duels played">
+            {% for i in range(5) %}<span class="{{ 'on' if i < on_now }}{{ ' pl-last' if pre and i == 4 }}"></span>{% endfor %}
+          </div>
+          <p class="rs-small" id="placeText">{{ on_now }}/5 rated duels to get ranked.</p>
+          {% endif %}
+
+          {% if e.win_chance is not none %}
+          <dl class="rs-facts">
+            <div><dt>Win chance before</dt><dd>{{ e.win_chance }}%</dd></div>
+          </dl>
+          {% endif %}
+{% endmacro %}
+{# one row of "Your ratings". st = tier drawn (0 = unranked dots). pre = before a promotion (the tier you are leaving, full) #}
+{% macro rating_inner(rt, st, pre=false) %}
+                  <span class="rs-rname">{% if st %}<svg class="el-icon sm" viewBox="0 0 64 64" aria-hidden="true"><use href="#el-{{ st }}"/></svg>{% endif %}{{ rt.subject|capitalize }}</span>
+                  {% if st %}
+                  {% set here = rt.segments[st - 1] %}
+                  <div class="rs-lbar" role="img" aria-label="{{ rt.subject|capitalize }}: {{ here.name }}{{ '' if pre else ', ' ~ rt.rating ~ ' rating' }}">
+                    {% for sg in rt.segments %}<span class="rs-lseg el-{{ sg.tier }}"><i style="width: {{ (100 if sg.tier <= st else 0) if pre else sg.after_pct }}%"></i></span>{% endfor %}
+                    <span class="rs-lmark" style="left: {{ ((st - 1) * 100 + (100 if pre else here.after_pct)) / 5 }}%"><svg class="el-icon" viewBox="0 0 64 64" aria-hidden="true"><use href="#el-{{ st }}"/></svg></span>
+                  </div>
+                  {% else %}
+                  {% set on_now = (rt.games - 1) if pre else rt.games %}
+                  <div class="rs-place" aria-label="Rated duels played: {{ on_now }} of 5">
+                    {% for i in range(5) %}<span class="{{ 'on' if i < on_now }}{{ ' pl-last' if pre and i == 4 }}"></span>{% endfor %}
+                  </div>
+                  {% endif %}
+{% endmacro %}
+    {# a promotion (or the end of the placement) earned by THIS duel: app.py sets elo.promo = {from, to, from_name, to_name}; from 0 = was unranked #}
+    {% set promo = (elo.promo if (elo and elo.ranked) else none) %}
+    {% set base_xp = xp_win if outcome == 'win' else (xp_draw if outcome == 'draw' and not note else 0) %}
+    {% set nominal_xp = base_xp + xp_correct * stats.correct %}
+
+    <main class="rs-wrap">
+      {% for m in get_flashed_messages() %}<p class="error">{{ m }}</p>{% endfor %}
+
+      {# ---------- hero: the verdict and the score ---------- #}
+      <section class="rs-hero {{ outcome }}">
+        <p class="rs-kicker rs-rise" style="--d:0ms">{{ 'Victory' if outcome == 'win' else 'Defeat' if outcome == 'loss' else 'Draw' }}</p>
+        <h1 class="rs-title rs-rise" style="--d:300ms">{{ headline }}</h1>
+        {% if note %}<p class="rs-note rs-rise" style="--d:550ms">{{ note }}</p>{% endif %}
+        <div class="rs-versus rs-rise" style="--d:750ms">
+          <div class="rs-player me team">
+            <div class="rs-team">
+              {% for p in mine %}
+              <span class="rs-tm">
+                {{ avatar_img(p.username, 'lg') }}
+                {% if p.username != me %}
+                {% if p.delta is none %}
+                <span class="rs-mate up" title="{{ p.username }}: {{ '+' if p.xp >= 0 }}{{ p.xp }} XP" aria-label="{{ p.username }} earned {{ p.xp }} XP"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 2 10.5 9h-9z"/></svg><b>{{ '+' if p.xp >= 0 }}{{ p.xp }}</b><small>XP</small></span>
+                {% else %}
+                <span class="rs-mate {{ 'up' if p.delta > 0 else 'down' if p.delta < 0 else 'flat' }}" title="{{ p.username }}: {{ '+' if p.delta >= 0 }}{{ p.delta }} Elo, {{ '+' if p.xp >= 0 }}{{ p.xp }} XP" aria-label="{{ p.username }}: {{ '+' if p.delta >= 0 }}{{ p.delta }} Elo, {{ p.xp }} XP">{% if p.delta > 0 %}<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 2 10.5 9h-9z"/></svg>{% elif p.delta < 0 %}<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 10 1.5 3h9z"/></svg>{% else %}<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8"/></svg>{% endif %}<b>{{ '+' if p.delta > 0 }}{{ p.delta }}</b><small>Elo</small></span>
+                {% endif %}
+                {% endif %}
+              </span>
+              {% endfor %}
+            </div>
+            <span class="rs-pname">{% for p in mine %}{{ p.username }}{% if not loop.last %} &amp; {% endif %}{% endfor %}</span>
+            {% set my_t = elo or elo_now %}<span id="heroTier" style="display:contents">{% if my_t %}{% if promo %}{{ tier_chip({'ranked': promo.from > 0, 'tier': promo.from, 'tier_name': promo.from_name}) }}{% else %}{{ tier_chip(my_t) }}{% endif %}{% endif %}</span>
+            {% set mate = (mine | rejectattr('username', 'equalto', me) | first) %}
+            {% if mate %}<span class="rs-mate-cap">{{ mate.username }} earned <b>{{ '+' if mate.xp >= 0 }}{{ mate.xp }} XP</b></span>{% endif %}
+          </div>
+          <div class="rs-score">
+            <span data-count="{{ my_pts }}">0</span><i>:</i><span data-count="{{ opp_pts }}">0</span>
+          </div>
+          <div class="rs-player them team">
+            <div class="rs-team">
+              {% for p in opps %}<span class="rs-tm">{{ avatar_img(p.username, 'lg') }}</span>{% endfor %}
+            </div>
+            <span class="rs-pname">{% for p in opps %}{{ p.username }}{% if not loop.last %} &amp; {% endif %}{% endfor %}</span>
+          </div>
+        </div>
+        <div class="btn-row rs-actions rs-rise" style="--d:1300ms">
+          <a class="btn" href="{{ url_for('doubles') }}">Play again</a>
+          <a class="btn ghost" href="{{ url_for('special_duels') }}">Special duels</a>
+          <a class="btn ghost" href="{{ url_for('leaderboard') }}">Leaderboard</a>
+          <a class="btn ghost" href="{{ url_for('home') }}">Home</a>
+          {% with report_btn_class = 'btn ghost' %}{% include "_doubles_report.html" %}{% endwith %}
+        </div>
+      </section>
+
+      {# ---------- progress row: XP and Elo ---------- #}
+      <div class="rs-dash">
+
+        <section class="rs-card rs-reward rs-rise" style="--d:1700ms">
+          <div class="rs-cardhead"><h2>Rewards</h2></div>
+          {% if xp_gain is not none %}
+          <div class="rs-xpbig"><span class="rs-plus">{{ '+' if xp_gain >= 0 else '-' }}</span><span id="xpNum" data-count="{{ xp_gain|abs }}">0</span><span class="rs-xpunit">XP</span></div>
+          <ul class="rs-chips">
+            {% if base_xp %}<li><b>+{{ base_xp }}</b> {{ 'Win bonus' if outcome == 'win' else 'Draw bonus' }}</li>{% endif %}
+            {% if stats.correct %}<li><b>+{{ xp_correct * stats.correct }}</b> {{ stats.correct }} correct {{ 'answer' if stats.correct == 1 else 'answers' }}</li>{% endif %}
+            {% if away_won %}<li style="white-space:nowrap"><b>+{{ '%g'|format(away_bonus) }}</b> {{ away_won }} won, rival left tab</li>{% endif %}
+            {% if away_q %}<li style="white-space:nowrap"><b>-{{ away_xp_pen }}</b> you left tab ×{{ away_q }} (-{{ away_elo_pen }} Elo)</li>{% endif %}
+          </ul>
+          {% else %}
+          <p class="rs-small">No XP was recorded for this match.</p>
+          {% endif %}
+          <div class="rs-totals">
+            <div><small>Total XP</small><strong data-count="{{ stats.total_xp }}" data-from="{{ stats.total_xp - (xp_gain or 0) }}">{{ stats.total_xp }}</strong></div>
+            <div><small>Leaderboard</small><strong>{% if stats.rank %}#{{ stats.rank }}{% else %}&ndash;{% endif %}</strong></div>
+          </div>
+        </section>
+
+        <section class="rs-card rs-elo rs-rise" id="eloCard" style="--d:3000ms"{% if promo %} data-promo-from="{{ promo.from }}" data-promo-to="{{ promo.to }}" data-promo-from-name="{{ promo.from_name }}" data-promo-to-name="{{ promo.to_name }}" data-promo-key="{{ code }}" data-subject="{{ subject|capitalize }}" data-rating="{{ elo.rating }}"{% endif %}>
+          <div class="rs-cardhead">
+            <h2>{{ subject|capitalize }} rating</h2>
+            <span id="eloPillSlot" style="display:contents">{% if promo %}{% if promo.from > 0 %}<span class="rs-pill el-{{ promo.from }}">{{ promo.from_name }}</span>{% endif %}{% elif elo and elo.ranked %}<span class="rs-pill el-{{ elo.tier }}">{{ elo.tier_name }}</span>{% endif %}</span>
+          </div>
+
+          <div class="rs-elogrid">
+            <div class="rs-eloleft">
+          {% if elo %}
+          <div id="eloSwap">
+          {% if promo %}{{ elo_state(elo, promo.from, true) }}{% else %}{{ elo_state(elo, elo.tier if elo.ranked else 0) }}{% endif %}
+          </div>
+          <p class="rs-small">Doubles moves your rating by your team's result.</p>
+          {% else %}
+          {% if elo_now and elo_now.ranked %}
+          <div class="rs-elohead el-{{ elo_now.tier }}">
+            <svg class="el-icon big" viewBox="0 0 64 64" role="img" aria-label="{{ elo_now.tier_name }}"><use href="#el-{{ elo_now.tier }}"/></svg>
+            <div class="rs-elorow"><div class="rs-ratingnum"><span>{{ elo_now.rating }}</span></div><strong class="rs-delta" data-count="0" data-sign="1">+0</strong></div>
+          </div>
+          {{ tier_progress(elo_now) }}
+          {% elif elo_now %}
+          <div class="rs-place" aria-label="Rated duels played">
+            {% for i in range(5) %}<span class="{{ 'on' if i < elo_now.games }}"></span>{% endfor %}
+          </div>
+          <p class="rs-small">{{ elo_now.games }}/5 rated duels to get ranked.</p>
+          {% endif %}
+          <p class="rs-small">This duel didn't change your rating.</p>
+          {% endif %}
+            </div>
+
+            <div class="rs-eloright">
+              <h3 class="rs-sub">Your ratings</h3>
+              <ul class="rs-ratings">
+                {% for rt in ratings %}
+                {% set is_cur = rt.subject == subject %}
+                {% set pre_row = promo and is_cur %}
+                {% set st = (promo.from if pre_row else (rt.tier if rt.ranked else 0)) %}
+                <li class="rs-rrow el-{{ st or rt.tier }}{{ ' cur' if is_cur }}"{% if pre_row %} id="ratingCur"{% endif %}>{{ rating_inner(rt, st, pre_row) }}</li>
+                {% endfor %}
+              </ul>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {% if promo %}
+      {# what the card looks like AFTER the promotion; promo.js swaps it in underneath the blur once the new rank appears #}
+      <template id="promoPost">
+        <span data-swap="#heroTier">{{ tier_chip(elo) }}</span>
+        <span data-swap="#eloPillSlot"><span class="rs-pill el-{{ elo.tier }}">{{ elo.tier_name }}</span></span>
+        <div data-swap="#eloSwap">{{ elo_state(elo, elo.tier, false, true) }}</div>
+        <ul>
+          {% for rt in ratings if rt.subject == subject %}
+          <li data-swap="#ratingCur" class="rs-rrow el-{{ rt.tier }} cur">{{ rating_inner(rt, rt.tier, false) }}</li>
+          {% endfor %}
+        </ul>
+      </template>
+      {% endif %}
+
+      <section class="rs-stats rs-rise" style="--d:3600ms">
+        <div class="rs-stat"><small>Correct</small><strong>{{ stats.correct }}<em>/{{ stats.answered }}</em></strong></div>
+        <div class="rs-stat"><small>Accuracy</small><strong>{{ stats.accuracy }}<em>%</em></strong></div>
+        <div class="rs-stat"><small>Points won</small><strong>{{ my_pts }}<em>/{{ stats.questions }}</em></strong></div>
+        <div class="rs-stat"><small>Rival team points</small><strong>{{ opp_pts }}<em>/{{ stats.questions }}</em></strong></div>
+      </section>
+
+      {# ---------- question review ---------- #}
+      <section class="rs-main">
+        <div class="rs-cardhead rs-rise" style="--d:3800ms"><h2>Question review</h2></div>
+        <div class="rs-review">
+          {% for r in rows %}
+          <article class="rs-q rs-rise {{ 'skipped' if r.skipped else 'mine' if r.who == 'You' else 'theirs' if r.who == 'Opponent' else 'none' }}" style="--d:{{ 4000 + ([loop.index0, 6]|min) * 80 }}ms">
+            <div class="nb-rowhead rs-qhead">
+              <div class="rs-qinfo">
+                <span class="rs-qno">{% if r.skipped %}Skipped{% else %}Q{{ r.no }}{% endif %}</span>
+                <span class="rs-qwho">
+                  {% if r.skipped %}Nobody got the point
+                  {% elif r.who == 'You' %}Your team got the point
+                  {% elif r.who == 'Opponent' %}Rival team got the point
+                  {% else %}Nobody got the point{% endif %}
+                </span>
+                <span class="rs-qans">Answer <b>{{ r.correct }}</b></span>
+                <span class="rs-qans">Your team <b>{{ r.mine or '-' }}</b></span>
+                <span class="rs-qans">Rival <b>{{ r.theirs or '-' }}</b></span>
+                {% if r.away_note %}<span class="rs-qans">{{ r.away_note }}</span>{% endif %}
+              </div>
+              <div class="rs-qtools">
+                {# bookmark: saves the question to your notebook (Practice > Notebook) #}
+                <button type="button" class="bookmark" data-qid="{{ r.question_id }}" data-saved="{{ 1 if r.bookmarked else 0 }}" data-source="duel"></button>
+                {# red flag: report a wrong question / answer key to the admins #}
+                <button type="button" class="qreport{{ ' reported' if r.reported }}" data-qid="{{ r.question_id }}" data-reported="{{ 1 if r.reported else 0 }}" aria-pressed="{{ 'true' if r.reported else 'false' }}" aria-label="{{ 'Question reported' if r.reported else 'Report this question' }}" title="{{ 'Reported - thanks' if r.reported else 'Report a problem with this question' }}">
+                  <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false">
+                    <path class="flag" d="M5 4h11l-2 4 2 4H5z" stroke-width="2" stroke-linejoin="round"/>
+                    <path d="M5 3v18" stroke-width="2" stroke-linecap="round"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+            {% if r.image %}
+            <div class="board"><img src="{{ url_for('static', filename=r.image) }}" alt="{{ 'Skipped question' if r.skipped else 'Question ' ~ r.no }}" loading="lazy"></div>
+            {% endif %}
+          </article>
+          {% endfor %}
+        </div>
+      </section>
+    </main>
+
+    <script src="{{ url_for('static', filename='js/result.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/promo.js') }}?v=1" defer></script>
+
+    {% if outcome == 'win' %}
+    <script src="{{ url_for('static', filename='js/confetti.js') }}"></script>
+    <script>
+      // bigger burst for the final win, then a second one a moment later
+      setTimeout(function () { confetti({ count: 260, duration: 4000 }); }, 500);
+      setTimeout(function () { confetti({ count: 180, duration: 3500 }); }, 1000);
+    </script>
+    {% endif %}
+</body>
+</html>
