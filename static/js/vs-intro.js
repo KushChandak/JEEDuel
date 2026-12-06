@@ -13,12 +13,15 @@
   var TAIL = 6;             // V/S intro ends with 6 seconds left, before the 3-second question-count reel
   var started = false;      // play once per page load
   var tl = null;
+  var pending = null;       // a waiting start (slower films only)
+  var tailNow = TAIL;       // seconds left when the film must be gone (a slower film leaves more room for the reel)
   var el = null;
 
   function $(id) { return document.getElementById(id); }
   function sfx(kind) { if (typeof window.playSound === "function") window.playSound(kind); }
 
   function finish() {
+    if (pending) { pending.kill(); pending = null; }
     if (tl) { tl.kill(); tl = null; }
     if (el) el.hidden = true;
   }
@@ -106,14 +109,19 @@
   }
 
   // secondsToStart: server countdown left (from state.seconds_to_start)
-  function start(secondsToStart, myName, oppName) {
+  // opts (optional): { slow: 1.5, tail: 7.5 } plays the same film slower (doubles: two players per side) and ends it
+  // with `tail` seconds left instead of TAIL. Without opts nothing changes for 1v1.
+  function start(secondsToStart, myName, oppName, opts) {
     if (started) return;
     started = true;
     el = $("vsIntro");
     if (!el || typeof gsap === "undefined") return;       // no overlay / no GSAP: old countdown just runs
 
     // The film must END when the server countdown hits TAIL seconds. Time available from now:
-    var available = secondsToStart - TAIL;
+    var slow = opts && opts.slow > 1 ? opts.slow : 1;
+    tailNow = opts && opts.tail > 0 ? opts.tail : TAIL;
+    var length = INTRO * slow;                            // how long the film really lasts
+    var available = secondsToStart - tailNow;
     if (available < 0.8) {                                // really too late (was 1.5, which skipped the film on slower phones)
       if (window.console) console.warn("V/S intro skipped: only " + secondsToStart.toFixed(1) +
         "s of countdown. Late page load.");
@@ -122,22 +130,32 @@
 
     $("vsMe").textContent = myName;
     $("vsOpp").textContent = oppName;
-    var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    var reduced = false;                                  // the V/S film always plays in full: reduced-motion is ignored on purpose
 
     el.hidden = false;
     tl = build(reduced);
-    if (available >= INTRO) {
-      tl.delay(available - INTRO);                        // early: wait, so everyone ends together
+    if (slow === 1) {
+      if (available >= INTRO) {
+        tl.delay(available - INTRO);                      // early: wait, so everyone ends together
+      } else {
+        tl.timeScale(Math.min(INTRO / available, 5));     // late (e.g. the host's page loaded after the
+      }                                                   // guest's): play ALL beats, just faster
+      tl.play();
     } else {
-      tl.timeScale(Math.min(INTRO / available, 5));       // late (e.g. the host's page loaded after the
-    }                                                     // guest's): play ALL beats, just faster
-    tl.play();
+      var mine = tl;                                      // slower film: stretch every beat by `slow`
+      mine.timeScale(Math.min(INTRO / Math.min(available, length), 5));
+      if (available > length) {                           // early: wait, so everyone ends together
+        pending = gsap.delayedCall(available - length, function () { pending = null; mine.play(); });
+      } else {
+        mine.play();                                      // late: play ALL beats, just faster
+      }
+    }
   }
 
   // called 5x a second with the exact seconds left on the server countdown. Safety net: if the
   // film is still up when the countdown reaches TAIL (slow device, background tab), cut it off.
   function tick(secondsLeft) {
-    if (tl && secondsLeft < TAIL - 0.15) finish();
+    if ((tl || pending) && secondsLeft < tailNow - 0.15) finish();
   }
 
   window.VSIntro = { start: start, end: finish, tick: tick };

@@ -28,6 +28,7 @@
       .df-count input:checked + label { color: var(--text); border-color: var(--accent); background: rgba(var(--accent-rgb), .14); box-shadow: 0 0 0 1px var(--accent) inset; }
       .df-count input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: 2px; }
     </style>
+  <script src="{{ url_for('static', filename='js/grid-bg.js') }}" defer></script>
 </head>
 <body>
     {% include "_nav.html" %}

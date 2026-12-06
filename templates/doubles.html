@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="{{ theme }}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Doubles</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;800&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/game.css') }}?v=4">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/duel-setup.css') }}?v=4">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/practice-setup.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/duel-friend.css') }}?v=7">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile-fix.css') }}?v=1">
+    <script src="{{ url_for('static', filename='js/grid-bg.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/unselect.js') }}" defer></script>
+</head>
+<body>
+    {% include "_nav.html" %}
+
+    <h1>Doubles</h1>
+    <div class="ps-backbar">
+      <a class="ps-back" href="{{ url_for('special_duels') }}">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
+        Back
+      </a>
+    </div>
+
+    <main class="duel-page df-page">
+      <div class="duel-stage">
+        <section class="setup df" id="db" aria-labelledby="dbTitle" data-csrf="{{ csrf_token() }}" data-invite="{{ url_for('doubles_invite') }}" data-queue="{{ url_for('doubles_queue') }}" data-search="{{ url_for('players_search') }}">
+          <h2 id="dbTitle" class="ds-sr">Set up your doubles match</h2>
+
+          <div class="step">
+            <span class="step-n"><b>1</b><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg></span>
+            <div>
+              <h3 class="step-t">Pick a subject</h3>
+              <div class="ds-seg" role="radiogroup" aria-label="Subject">
+                <span class="ds-seg-thumb" aria-hidden="true"></span>
+                <input type="radio" name="subject" value="physics" id="db-physics" checked /><label for="db-physics">Physics</label>
+                <input type="radio" name="subject" value="chemistry" id="db-chemistry" /><label for="db-chemistry">Chemistry</label>
+                <input type="radio" name="subject" value="math" id="db-math" /><label for="db-math">Math</label>
+              </div>
+            </div>
+          </div>
+
+          <div class="step">
+            <span class="step-n"><b>2</b><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg></span>
+            <div>
+              <h3 class="step-t">Class</h3>
+              <div class="ds-seg" role="radiogroup" aria-label="Class">
+                <span class="ds-seg-thumb" aria-hidden="true"></span>
+                <input type="radio" name="syllabus" value="11" id="dg-11" /><label for="dg-11">11th</label>
+                <input type="radio" name="syllabus" value="12" id="dg-12" /><label for="dg-12">12th</label>
+                <input type="radio" name="syllabus" value="JE" id="dg-JE" checked /><label for="dg-JE">Full JEE</label>
+              </div>
+            </div>
+          </div>
+
+          <p class="error" id="dbError" role="alert" hidden></p>
+
+          <div class="ds-actions">
+            <button id="dbQueue" class="ds-go primary" type="button">
+              <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-doubles-btn"/></svg>
+              Find a team match
+            </button>
+            <button id="dbTeamBtn" class="ds-go ghost" type="button" aria-expanded="false" aria-controls="dbTeam">
+              <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="23" cy="22" r="10"/><path d="M4 56c1-12 8-18 19-18s18 6 19 18"/><circle cx="46" cy="26" r="7"/><path d="M47 40c8 1 13 6 14 16"/></svg>
+              Play with a teammate
+            </button>
+          </div>
+          <p class="df-hint" style="margin-top:14px">Queue alone and we pair you with a teammate and a team to face. Bring a friend and you queue together.</p>
+
+          {# teammate: same player search as Challenge players. Opens under the buttons. #}
+          <div id="dbTeam" hidden>
+            <div class="ds-or"><span>pick your teammate</span></div>
+            <div id="dbSearchBox">
+              <label class="ds-sr" for="dbSearch">Search a player</label>
+              <div class="df-field">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                <input type="text" id="dbSearch" placeholder="Search any player by username" maxlength="20" autocomplete="off" spellcheck="false">
+              </div>
+              <ul class="df-results" id="dbResults" hidden></ul>
+              <p class="df-hint" id="dbSearchNote" aria-live="polite"></p>
+            </div>
+            <div class="df-picked" id="dbPicked" hidden>
+              <span class="df-picked-av" id="dbPickedAv" aria-hidden="true"></span>
+              <b id="dbPickedName"></b>
+              <button type="button" class="navbtn" id="dbChange">Change</button>
+            </div>
+            <div class="ds-actions one" style="margin-top:14px">
+              <button id="dbSend" class="ds-go primary" type="button" disabled>Invite teammate</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    {# the small icon on the "Find a team match" button #}
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+      <defs>
+        <symbol id="ic-doubles-btn" viewBox="0 0 64 64">
+          <g transform="translate(2 14) scale(.88)" stroke-width="4.6">
+            <circle cx="6" cy="8" r="5"/><path d="M0 28c.5-7 2.5-11 6-11"/>
+            <circle cx="16" cy="12" r="6"/><path d="M4 36c.8-9 5-14 12-14s11.2 5 12 14"/>
+          </g>
+          <g transform="translate(62 14) scale(-.88 .88)" stroke-width="4.6">
+            <circle cx="6" cy="8" r="5"/><path d="M0 28c.5-7 2.5-11 6-11"/>
+            <circle cx="16" cy="12" r="6"/><path d="M4 36c.8-9 5-14 12-14s11.2 5 12 14"/>
+          </g>
+          <path d="M32 10v44" stroke-dasharray="0.1 9"/>
+        </symbol>
+      </defs>
+    </svg>
+
+    <style>
+      .db-res { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+      .db-res button { width: 100%; display: flex; align-items: center; gap: 12px; padding: 8px 12px; cursor: pointer; text-align: left;
+        color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 12px; font: 600 16px var(--font-body); }
+      .db-res button:hover { border-color: var(--accent); }
+      .db-res img { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; flex: none; }
+      .db-res small { margin-left: auto; color: var(--muted); font-weight: 500; }
+      .db-res .on { width: 8px; height: 8px; border-radius: 50%; background: var(--good, #3ecf8e); flex: none; }
+    </style>
+    <script>
+      (function () {
+        var $ = function (id) { return document.getElementById(id); };
+        var root = $("db"), csrf = root.dataset.csrf;
+        var btn = $("dbTeamBtn"), box = $("dbTeam"), input = $("dbSearch"), list = $("dbResults"), note = $("dbSearchNote");
+        var picked = null, timer = 0, seq = 0;
+        function showError(msg) { var e = $("dbError"); e.textContent = msg || ""; e.hidden = !msg; }
+        function val(name) { var r = document.querySelector('input[name="' + name + '"]:checked'); return r ? r.value : ""; }
+
+        // POST JSON to one of the two doubles endpoints. On success the server answers {url}; we go there.
+        function post(url, body, button) {
+          showError("");
+          var label = button.textContent;
+          button.disabled = true;
+          fetch(url, {
+            method: "POST", credentials: "same-origin",
+            headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf, "Accept": "application/json" },
+            body: JSON.stringify(body)
+          }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { ok: r.ok, d: d }; }); })
+            .then(function (x) {
+              if (x.ok && x.d.url) { window.location.href = x.d.url; return; }
+              showError(x.d.error || "Something went wrong. Try again.");
+              button.disabled = button === $("dbSend") ? !picked : false;
+            })
+            .catch(function () { showError("Connection problem. Try again."); button.disabled = button === $("dbSend") ? !picked : false; });
+        }
+
+        $("dbQueue").addEventListener("click", function () {
+          post(root.dataset.queue, { subject: val("subject"), syllabus: val("syllabus") }, $("dbQueue"));
+        });
+
+        btn.addEventListener("click", function () {
+          var open = box.hidden;
+          box.hidden = !open;
+          btn.setAttribute("aria-expanded", open ? "true" : "false");
+          if (open) { input.focus(); search(""); }
+        });
+
+        function search(q) {
+          var mine = ++seq;
+          fetch(root.dataset.search + "?q=" + encodeURIComponent(q), { credentials: "same-origin", headers: { "Accept": "application/json" } })
+            .then(function (r) { return r.ok ? r.json() : { players: [] }; })
+            .then(function (d) {
+              if (mine !== seq) return;                       // an older answer arriving late
+              list.textContent = "";
+              (d.players || []).forEach(function (p) {
+                var li = document.createElement("li"), b = document.createElement("button");
+                b.type = "button";
+                if (p.avatar) { var im = document.createElement("img"); im.src = p.avatar; im.alt = ""; b.appendChild(im); }
+                var nm = document.createElement("span"); nm.textContent = p.username; b.appendChild(nm);
+                if (p.online) { var dot = document.createElement("span"); dot.className = "on"; dot.title = "Online"; b.appendChild(dot); }
+                var xp = document.createElement("small"); xp.textContent = p.xp + " XP"; b.appendChild(xp);
+                b.addEventListener("click", function () { pick(p); });
+                li.appendChild(b); list.appendChild(li);
+              });
+              list.className = "df-results db-res";
+              list.hidden = !list.children.length;
+              note.textContent = list.children.length ? (q ? "" : "People you follow") : (q ? "No player found." : "Type a username to find a player.");
+            })
+            .catch(function () { note.textContent = "Could not search right now."; });
+        }
+        input.addEventListener("input", function () {
+          clearTimeout(timer);
+          var q = input.value.trim();
+          timer = setTimeout(function () { search(q); }, 250);
+        });
+
+        function pick(p) {
+          picked = p;
+          $("dbSearchBox").hidden = true;
+          $("dbPicked").hidden = false;
+          $("dbPickedName").textContent = p.username;
+          $("dbPickedAv").textContent = "";
+          if (p.avatar) { var im = document.createElement("img"); im.src = p.avatar; im.alt = ""; im.style.cssText = "width:34px;height:34px;border-radius:50%;object-fit:cover"; $("dbPickedAv").appendChild(im); }
+          $("dbSend").disabled = false;
+          $("dbSend").textContent = "Invite " + p.username;
+        }
+        $("dbChange").addEventListener("click", function () {
+          picked = null;
+          $("dbPicked").hidden = true;
+          $("dbSearchBox").hidden = false;
+          $("dbSend").disabled = true;
+          $("dbSend").textContent = "Invite teammate";
+          input.focus();
+        });
+
+        $("dbSend").addEventListener("click", function () {
+          if (!picked) return;
+          post(root.dataset.invite, { to: picked.username, subject: val("subject"), syllabus: val("syllabus") }, $("dbSend"));
+        });
+      })();
+      // Back button position (same as the other setup pages)
+      (function () {
+        var back = document.querySelector(".ps-back"), panel = document.getElementById("menuPanel"), btn = document.getElementById("navToggle");
+        if (!back || !panel || !btn) return;
+        var wide = matchMedia("(min-width: 860px)");
+        function place() {
+          if (!wide.matches) { back.classList.remove("ps-back-js"); return; }
+          var p = panel.getBoundingClientRect(), b = btn.getBoundingClientRect();
+          back.style.setProperty("--back-left", Math.round(p.right + 14) + "px");
+          back.style.setProperty("--back-top", Math.round(b.top + (b.height - back.offsetHeight) / 2) + "px");
+          back.classList.add("ps-back-js");
+        }
+        function soon() { requestAnimationFrame(function () { requestAnimationFrame(place); }); }
+        btn.addEventListener("click", soon);
+        addEventListener("resize", place);
+        addEventListener("load", soon);
+        if (document.fonts && document.fonts.ready) document.fonts.ready.then(soon);
+        if (wide.addEventListener) wide.addEventListener("change", soon);
+        soon();
+      })();
+    </script>
+</body>
+</html>

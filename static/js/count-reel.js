@@ -20,12 +20,14 @@
   var MIN_AVAIL = 1.4;      // less time than this left (a reload late in the countdown): skip it
   var playedKey = null;     // the duel we already decided about (one reel per duel)
   var tl = null;
+  var pending = null;       // a waiting start (slower reels only)
   var el = null;
 
   function $(id) { return document.getElementById(id); }
   function sfx(kind) { if (typeof window.playSound === "function") window.playSound(kind); }
 
   function finish() {
+    if (pending) { pending.kill(); pending = null; }
     if (tl) { tl.kill(); tl = null; }
     if (el) { el.hidden = true; el.classList.remove("landed"); }
   }
@@ -105,26 +107,39 @@
     return t;
   }
 
-  // info: { key, total }   key = this duel (one reel per duel), total = the real question count
+  // info: { key, total, slow? }   key = this duel (one reel per duel), total = the real question count,
+  // slow = optional (doubles passes 1.5): the same reel, slower. 1v1 passes nothing and nothing changes.
   function tick(secondsLeft, info) {
     if (!info || info.key === playedKey) return;        // already shown (or skipped) for this duel
-    if (secondsLeft > END + LEN + EARLY) return;        // the V/S intro is still running: wait
+    var slow = info.slow > 1 ? info.slow : 1;
+    var len = LEN * slow;                               // how long the reel really lasts
+    if (secondsLeft > END + len + EARLY) return;        // the V/S intro is still running: wait
     playedKey = info.key;                               // decided now, even if we skip below
     var avail = secondsLeft - END;                      // time we have until the reel must be gone
-    if (avail < MIN_AVAIL) return;                      // too late to show anything useful
+    if (avail < MIN_AVAIL * slow) return;               // too late to show anything useful
     var total = info.total;
     if (!(total >= MIN && total <= MAX)) return;        // unexpected count: just skip the animation
     el = $("countReel");
     if (!el || typeof gsap === "undefined") return;     // no overlay / no GSAP: the plain countdown runs
 
-    var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    var reduced = false;                                  // the reel always plays in full: reduced-motion is ignored on purpose
     if (tl) { tl.kill(); tl = null; }
     el.classList.remove("landed");
     el.hidden = false;
     tl = build(total, reduced);
-    if (avail > LEN) tl.delay(avail - LEN);             // a hair early: wait, so it ends on the dot
-    else tl.timeScale(LEN / avail);                     // a little late: play ALL beats, just faster
-    tl.play();
+    if (slow === 1) {
+      if (avail > LEN) tl.delay(avail - LEN);           // a hair early: wait, so it ends on the dot
+      else tl.timeScale(LEN / avail);                   // a little late: play ALL beats, just faster
+      tl.play();
+    } else {
+      var mine = tl;                                    // slower reel: stretch every beat by `slow`
+      mine.timeScale(LEN / Math.min(avail, len));
+      if (avail > len) {
+        pending = gsap.delayedCall(avail - len, function () { pending = null; mine.play(); });
+      } else {
+        mine.play();
+      }
+    }
   }
 
   // the countdown is over (or we left it): make sure nothing is left on screen

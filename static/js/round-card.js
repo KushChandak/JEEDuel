@@ -99,7 +99,7 @@
     $("rcMyScore").textContent = info.myScore;
     $("rcOppScore").textContent = info.oppScore;
 
-    var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    var reduced = false;                                  // the round card always plays in full: reduced-motion is ignored on purpose
     if (tl) { tl.kill(); tl = null; }
     el.hidden = false;
     tl = build(isFinal, reduced);

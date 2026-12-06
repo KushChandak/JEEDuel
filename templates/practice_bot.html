@@ -10,7 +10,9 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/game.css') }}?v=3">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/duel-setup.css') }}?v=2">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/practice-setup.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile-fix.css') }}?v=3">
     <script src="{{ url_for('static', filename='js/unselect.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/grid-bg.js') }}" defer></script>
 </head>
 <body class="ps-page">
     {% include "_nav.html" %}
@@ -67,7 +69,7 @@
 
             <div class="ps-note">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6v.1"/></svg>
-              <p>Bot matches pay a fraction of the usual XP, with a daily limit. The XP still counts toward your league.</p>
+              <p>Bot matches pay no XP. Your rating moves by 25% of a normal duel, with a daily limit on gains.</p>
             </div>
 
             <div class="ds-actions one">

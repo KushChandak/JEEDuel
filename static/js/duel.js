@@ -21,6 +21,7 @@ let selected = null;     // the option I have highlighted but not submitted yet
 let submitted = null;    // {q, choice}: my submitted answer, kept until the server confirms
 let feedbackMsg = "";    // result of my last answer ("You got the point!", ...)
 let shownImage = "";
+let shownFormula = "";   // "slot|question text" of the formula question on screen (Formula rapid fire)
 let lastQ = 0;
 let qStartMs = 0;        // browser time (ms) when the current question was shown (for the clock)
 let confettiQ = 0;      // last question I threw confetti for
@@ -201,10 +202,11 @@ function render(s) {
     submitted = null;
     feedbackMsg = "";
   }
-  if (s.image !== shownImage) {
+  if (s.image && s.image !== shownImage) {
     shownImage = s.image;
     $("question_img").src = s.image;
   }
+  paintFormulaQuestion(s);
   if (s.phase === "reveal") {
     deadline = Date.now() + s.seconds_to_next * 1000;
   }
@@ -288,6 +290,38 @@ function render(s) {
 
 // Only a short warning after you come back to the tab (and a note when the opponent leaves).
 // The rule and its time limit are never shown. The server does the real counting.
+// Formula rapid fire: the question is text and each option reads "A  <formula>" (drawn by KaTeX).
+// A normal duel has s.formula = null and keeps the image.
+function paintFormulaQuestion(s) {
+  const board = $("question_img").parentNode, box = $("formulaBox");
+  if (!box) return;
+  const f = s.formula;
+  board.hidden = !!f;
+  box.hidden = !f;
+  document.querySelector(".options").classList.toggle("formula", !!f);
+  if (!f) return;
+  const key = s.question_no + "|" + f.question;
+  if (key === shownFormula) return;                     // already drawn: state pushes arrive all the time
+  shownFormula = key;
+  $("formulaQ").textContent = f.question;
+  buttons.forEach((b) => {
+    const c = b.dataset.choice;
+    if (!b.querySelector(".opt-l")) {                   // first time: letter circle + formula text (keeps the lock icon)
+      if (b.firstChild && b.firstChild.nodeType === 3) b.removeChild(b.firstChild);
+      const l = document.createElement("span"); l.className = "opt-l"; l.textContent = c.toUpperCase();
+      const t = document.createElement("span"); t.className = "opt-f";
+      b.insertBefore(t, b.firstChild); b.insertBefore(l, t);
+      b.classList.add("has-formula");
+    }
+    b.querySelector(".opt-f").textContent = f.options[c];
+  });
+  if (window.renderMathInElement) {
+    const opts = { delimiters: [{ left: "$$", right: "$$", display: true }, { left: "$", right: "$", display: false }], throwOnError: false };
+    renderMathInElement($("formulaQ"), opts);
+    buttons.forEach((b) => renderMathInElement(b.querySelector(".opt-f"), opts));
+  }
+}
+
 function renderAwayNote() {
   let msg = "";
   if (state && state.phase === "question") {
@@ -353,12 +387,18 @@ function renderTimer() {                           // runs 5 times a second
       const lockLeft = Math.max(0, Math.ceil((lockoutDeadline - Date.now()) / 1000));
       $("timer").textContent = (state.my_locked_out ? "Opponent solving · " : "Your turn · ")
         + clockText(lockLeft);
+    } else if (state.time_limit) {
+      // Formula rapid fire: a countdown (the server closes the question at 0)
+      const t = qStartMs ? Math.max(0, Math.ceil(state.time_limit - (Date.now() - qStartMs) / 1000)) : state.time_limit;
+      $("timer").textContent = "Time left " + clockText(t);
+      $("timer").classList.toggle("urgent", t <= 5);
     } else {
       // no time limit on a normal question: show how long it has been open
       $("timer").textContent = qStartMs
         ? "Time " + clockText(Math.max(0, Math.floor((Date.now() - qStartMs) / 1000))) : "";
     }
   } else if (state.phase === "reveal") {
+    $("timer").classList.remove("urgent");
     // round title card in the last second or so of the pause (not after the final question: the result follows)
     if (window.RoundCard && state.has_next) {
       RoundCard.tick((deadline - Date.now()) / 1000, {
@@ -378,7 +418,7 @@ function renderTimer() {                           // runs 5 times a second
 // state push, which would delete anything placed inside it halfway through the animation.
 function flyScoreBonus(scoreEl, text, tone) {
   if (!scoreEl || typeof gsap === "undefined") return;       // no GSAP: skip, never break render()
-  const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reduced = false;                                       // the score pop always plays (reduced-motion is ignored on purpose)
   gsap.fromTo(scoreEl, { scale: 1 },
     { scale: reduced ? 1.1 : 1.18, duration: 0.15, ease: "power2.out", yoyo: true, repeat: 1, overwrite: "auto" });
   if (reduced || !text) return;                              // calm mode / opponent: just the pop

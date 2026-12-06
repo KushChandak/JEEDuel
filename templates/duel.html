@@ -44,15 +44,31 @@
         transform-origin: left center; transform: scaleX(var(--p, 1)); transition: transform 0.25s linear; }
       .opt .dl-lockico { display: none; }
       .opt.dl-locked { position: relative; opacity: 0.5; filter: saturate(0.6); cursor: not-allowed; }
+      /* Formula rapid fire: text question, and every option is "A  formula" */
+      .formula-q { font: 600 24px/1.5 var(--font-display); color: var(--text); text-align: center; }
+      .formula-q[hidden] { display: none; }
+      .options.formula { grid-template-columns: repeat(2, 1fr); }
+      @media (max-width: 560px) { .options.formula { grid-template-columns: 1fr; } .formula-q { font-size: 20px; } }
+      .opt.has-formula { display: flex; align-items: center; gap: 14px; padding: 10px 16px; text-align: left; font-weight: 500; font-size: 20px; }
+      .opt-l { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; border: 1.5px solid currentColor; font: 700 17px var(--font-display); }
+      .opt-f { min-width: 0; overflow-x: auto; overflow-y: hidden; }
+      #timer.urgent { color: var(--bad); }
       .opt.dl-locked .dl-lockico { display: block; position: absolute; right: 12px; top: 50%; width: 20px; height: 20px; margin-top: -10px; color: var(--muted, #aaa); }
     </style>
+    {% if formula %}
+    {# Formula rapid fire: formulas are drawn by KaTeX (loaded before duel.js, so it is ready when the first question shows) #}
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js" defer></script>
+    {% endif %}
     <script src="{{ url_for('static', filename='js/socket.io.min.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/confetti.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/gsap.min.js') }}" defer></script>
-    <script src="{{ url_for('static', filename='js/vs-intro.js') }}?v=7" defer></script>
-    <script src="{{ url_for('static', filename='js/round-card.js') }}" defer></script>
-    <script src="{{ url_for('static', filename='js/count-reel.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/vs-intro.js') }}?v=9" defer></script>
+    <script src="{{ url_for('static', filename='js/round-card.js') }}?v=2" defer></script>
+    <script src="{{ url_for('static', filename='js/count-reel.js') }}?v=3" defer></script>
     <script src="{{ url_for('static', filename='js/duel.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/grid-bg.js') }}" defer></script>
 </head>
 <body class="center-page">
     {% include "_league_icons.html" %}
@@ -119,7 +135,7 @@
       <p class="feedback elo-vs">{{ elo_vs.subject|capitalize }} rating: you {% if elo_vs.me.ranked %}<svg class="el-icon sm el-{{ elo_vs.me.tier }}" viewBox="0 0 64 64" aria-hidden="true"><use href="#el-{{ elo_vs.me.tier }}"/></svg>{% endif %}{{ elo_vs.me.tier_name if elo_vs.me.ranked else 'Unranked' }} &middot; {{ elo_vs.opponent }} {% if elo_vs.opp.ranked %}<svg class="el-icon sm el-{{ elo_vs.opp.tier }}" viewBox="0 0 64 64" aria-hidden="true"><use href="#el-{{ elo_vs.opp.tier }}"/></svg>{% endif %}{{ elo_vs.opp.tier_name if elo_vs.opp.ranked else 'Unranked' }}</p>
       {% endif %}
 
-      <p id="botNote" class="feedback" hidden>Practice match. No Elo change and reduced XP.</p>
+      <p id="botNote" class="feedback" hidden>Practice match. Your rating moves by 25% of a normal duel and no XP is paid.</p>
 
       <section id="countdownBox" class="bigcard">
         <p>Get ready</p>
@@ -133,6 +149,7 @@
           <p id="feedback" class="feedback" aria-live="polite"></p>
         </div>
         <div class="board"><img id="question_img" alt="The question" draggable="false"></div>
+        <div id="formulaBox" class="board formula-q" hidden><span id="formulaQ"></span></div>
         <p id="lockNote" class="dl-banner" role="status" hidden><svg class="dl-lockico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2" fill="currentColor"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span class="dl-label">Options unlock in</span><span class="dl-count"><b id="lockLeft">10</b>s</span></p>
         <div class="options" style="margin-top:16px" role="group" aria-label="Answer options">
           <button class="opt" data-choice="a" type="button">A<svg class="dl-lockico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2" fill="currentColor"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>

@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="{{ theme }}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Doubles</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;800&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/game.css') }}?v=4">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile-fix.css') }}?v=1">
+    <script src="{{ url_for('static', filename='js/grid-bg.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/unselect.js') }}" defer></script>
+</head>
+<body>
+    {% include "_nav.html" %}
+
+    <h1>Doubles</h1>
+    <main class="container">
+      <section class="card" id="wait" data-poll="{{ poll_url }}" data-cancel="{{ cancel_url }}" data-back="{{ back_url }}" data-csrf="{{ csrf_token() }}" data-kind="{{ kind }}">
+        <p id="waitLead">
+          {{ subject|capitalize }} &middot; {% if syllabus == 'JE' %}Full JEE{% else %}{{ syllabus }}th{% endif %}
+        </p>
+        <h2 id="waitTitle">
+          {% if kind == 'invite' %}Waiting for {{ mate }} to accept
+          {% elif mate %}Searching for a team to face with {{ mate }}
+          {% else %}Finding a teammate and a team to face{% endif %}
+        </h2>
+        <div class="dots" aria-hidden="true"><span></span><span></span><span></span></div>
+        <p id="waitNote" role="status" aria-live="polite" style="min-height:1.6em;margin:20px 0 0"></p>
+        <p id="waitHint" style="color:var(--muted);margin:6px 0 0">
+          {% if kind == 'invite' %}Once {{ mate }} accepts, the two of you search together as one team.
+          {% elif mate %}You and {{ mate }} stay on the same team.
+          {% else %}Four players are needed. Teams are drawn at random.{% endif %}
+        </p>
+        <div class="btn-row" style="justify-content:center">
+          <button id="waitCancel" class="btn ghost" type="button">Cancel</button>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      (function () {
+        var root = document.getElementById("wait");
+        var note = document.getElementById("waitNote"), cancel = document.getElementById("waitCancel");
+        var kind = root.dataset.kind, timer = 0, stopped = false;
+
+        function close(text) {                       // the search / invite ended without a match
+          stopped = true; clearTimeout(timer);
+          document.getElementById("waitTitle").textContent = text || "This search has ended.";
+          document.getElementById("waitHint").textContent = "";
+          note.textContent = "";
+          document.querySelector(".dots").hidden = true;
+          cancel.textContent = "Back to Doubles";
+          cancel.onclick = function () { window.location.href = root.dataset.back; };
+        }
+        function poll() {
+          if (stopped) return;
+          fetch(root.dataset.poll, { credentials: "same-origin", headers: { "Accept": "application/json" }, cache: "no-store" })
+            .then(function (r) { if (!r.ok) throw 0; return r.json(); })
+            .then(function (d) {
+              if (stopped) return;
+              if (d.status === "redirect") { stopped = true; window.location.href = d.url; return; }
+              if (d.status === "closed") { close(d.text); return; }
+              if (kind === "invite") {
+                note.textContent = "The invite expires in " + d.seconds_left + " s.";
+              } else {
+                var n = d.searching || 1;
+                note.textContent = n + (n === 1 ? " player is" : " players are") + " searching \u00b7 " + (d.waited || 0) + " s";
+              }
+              timer = setTimeout(poll, 2000);
+            })
+            .catch(function () { if (!stopped) { note.textContent = "Connection problem. Trying again..."; timer = setTimeout(poll, 3000); } });
+        }
+        cancel.onclick = function () {
+          cancel.disabled = true; stopped = true; clearTimeout(timer);
+          fetch(root.dataset.cancel, { method: "POST", credentials: "same-origin",
+            headers: { "Content-Type": "application/json", "X-CSRF-Token": root.dataset.csrf }, body: "{}" })
+            .catch(function () {})
+            .then(function () { window.location.href = root.dataset.back; });
+        };
+        poll();
+      })();
+    </script>
+</body>
+</html>

@@ -22,6 +22,7 @@
       .ring:has(.hit.none:hover) .arc:not(.none) { filter: brightness(0.55); }
       .ring:has(.hit.win:hover) .arc.none, .ring:has(.hit.draw:hover) .arc.none, .ring:has(.hit.loss:hover) .arc.none { filter: brightness(0.55); }
     </style>
+  <script src="{{ url_for('static', filename='js/grid-bg.js') }}" defer></script>
 </head>
 <body>
     {% include "_league_icons.html" %}

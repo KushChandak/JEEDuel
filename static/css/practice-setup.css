@@ -19,7 +19,13 @@
 .ps-back:hover svg { transform: translateX(-3px); }
 .ps-back:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 @media (min-width: 860px) {
-  .ps-back.ps-back-js { position: fixed; left: var(--back-left); top: var(--back-top); }
+  /* left edge comes from CSS, not from measuring the menu while it slides (that measuring was the bug).
+     --menu-right = where the menu's right edge ends up (see .menu-row / .menu-panel in game.css):
+     open: 8px row padding + 280px panel = 288px. folded: 8px + 94px = 102px.
+     body.menu-folded is set by _nav.html, so the button and the menu always agree.
+     .ps-back already transitions `left` with the same 0.35s curve as the menu, so they glide together. */
+  .ps-back.ps-back-js { position: fixed; top: var(--back-top); --menu-right: 288px; left: calc(var(--menu-right) + 14px); }
+  body.menu-folded .ps-back.ps-back-js { --menu-right: 102px; }
 }
 @media (max-width: 859.98px) {
   .ps-back { top: 12px; }
