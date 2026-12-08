@@ -75,7 +75,6 @@ html { -webkit-text-size-adjust: 100%; scroll-padding-top: 76px; }   /* anchors/
 
 /* ---------- B. phones / small tablets ---------- */
 @media (max-width: 859.98px) {
-  .skills { display: none !important; }                       /* "Skills required / Improves" panel */
   .modes { grid-template-columns: 1fr; gap: 14px; }
   .modes > .card.mode { height: auto; padding: 18px; }
   .modes > .card.mode h2 { font-size: 22px; }

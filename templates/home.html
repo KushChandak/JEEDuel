@@ -11,7 +11,6 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/daily.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/duel-setup.css') }}?v=3">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/practice_modes.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/skills-panel.css') }}?v=3">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile-fix.css') }}?v=1">
     <script src="{{ url_for('static', filename='js/grid-bg.js') }}" defer></script>
 </head>
@@ -33,7 +32,7 @@
           </span>
           <h2 id="randTitle">Online random duels</h2>
           <p>Pick a subject and syllabus and get matched with a player of your level.</p>
-          <div class="btn-row"><a class="btn" href="{{ url_for('duel_random') }}">Start dueling</a><aside class="skills" aria-label="Skills required:"><p class="skills-t"> Required:</p><ul><li>Accuracy</li><li>Conceptual clarity</li></ul></aside></div>
+          <div class="btn-row"><a class="btn" href="{{ url_for('duel_random') }}">Start dueling</a></div>
         </section>
 
         <section class="card mode bot" aria-labelledby="friendTitle">
@@ -42,7 +41,7 @@
           </span>
           <h2 id="friendTitle">Challenge friends</h2>
           <p>Search for a player, choose the subject, chapters and number of questions, and send them an invite.</p>
-          <div class="btn-row"><a class="btn blue" href="{{ url_for('duel_friend') }}">Challenge</a><aside class="skills" aria-label="Skills required:"><p class="skills-t"> Required:</p><ul><li>Friends</li></ul></aside></div>
+          <div class="btn-row"><a class="btn blue" href="{{ url_for('duel_friend') }}">Challenge</a></div>
         </section>
       </div>
     </main>
