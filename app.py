@@ -283,7 +283,7 @@ GUEST_ENDPOINTS = frozenset({
     "static", "guest_page", "guest_wait", "guest_status",
     "duel", "duel_state", "duel_answer", "duel_skip", "duel_report", "duel_react", "result",
     "avatar_image", "ping", "logout", "signup", "register", "login", "validatelogin", "index", "q",
-    "google_start", "google_callback", "signup_complete"})
+    "google_start", "google_callback", "signup_complete", "privacy"})
 
 # Referrals: a player shares /signup?ref=<their username>. When somebody signs up through it,
 # BOTH get REFERRAL_XP. Referral XP counts for the all-time XP (leaderboard) but NOT for the
@@ -1184,6 +1184,11 @@ def signup_complete():
             else:
                 return finish_signup(username, grade)
     return render_template("signup_complete.html", error=error, username=username, grade=grade)
+
+
+@app.route("/privacy")
+def privacy():
+    return render_template("privacy.html")
 
 
 @app.route("/login")
