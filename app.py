@@ -337,7 +337,7 @@ GOOGLE_ENABLED = bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)
 GOOGLE_PENDING_SECONDS = 15 * 60   # time to pick a username and class after Google sign-in
 oauth = OAuth(app)
 if GOOGLE_ENABLED:
-    # only "openid": all we need is Google's permanent id for the account, no email or name
+    # sign-in only needs "openid" (Google's permanent id). The waitlist asks for "email" too, see waitlist_google.
     oauth.register("google", client_id=GOOGLE_CLIENT_ID, client_secret=GOOGLE_CLIENT_SECRET,
                    server_metadata_url="https://accounts.google.com/.well-known/openid-configuration",
                    client_kwargs={"scope": "openid"})
@@ -1012,7 +1012,7 @@ def q():
 
 # ---------------------------------------------------------------- waitlist
 # While WAITLIST_MODE is True: the home page is templates/waitlist.html (the landing page with an email form),
-# and the four sign-up / log-in endpoints are closed. POST /waitlist stores the email. GET /admin/waitlist.csv
+# and the four sign-up / log-in endpoints are closed. The only way to join is "Continue with Google". GET /admin/waitlist.csv
 # (admins only) downloads the list. Nothing else about the app changes, and WAITLIST_MODE = False turns it all off.
 @app.before_request
 def waitlist_gate():
@@ -1021,6 +1021,8 @@ def waitlist_gate():
         return None
     if session.get("waitlist_bypass"):
         return None
+    if request.endpoint == "google_callback" and session.get("waitlist_google"):
+        return None      # coming back from "join the waitlist with Google": that branch never logs anyone in
     sent = request.args.get("bypass", "")
     if WAITLIST_BYPASS_KEY and sent and hmac.compare_digest(sent.encode("utf-8"), WAITLIST_BYPASS_KEY.encode("utf-8")):
         session["waitlist_bypass"] = True
@@ -1038,18 +1040,18 @@ def waitlist_page(error=None, status=200):
                            min_q=MIN_QUESTIONS, max_q=MAX_QUESTIONS), status
 
 
-@app.route("/waitlist", methods=["POST"])
-def waitlist_join():
-    if not WAITLIST_MODE:
+@app.route("/waitlist/google", methods=["POST"])
+def waitlist_google():
+    if not WAITLIST_MODE or not GOOGLE_ENABLED:
         return redirect(url_for("index"))
-    if request.form.get("website", ""):          # the hidden field only a script fills in: pretend it worked
-        return redirect(url_for("index", joined="1"))
-    email = request.form.get("email", "").strip().lower()
-    grade = request.form.get("class", "").strip()
-    if grade not in GRADES:
-        grade = None
+    session["waitlist_google"] = True
+    return google_redirect(scope="openid email")
+
+
+def add_to_waitlist(email):
+    """Stores one email from Google and returns the page to show."""
     if len(email) > WAITLIST_EMAIL_MAX or not EMAIL_RE.match(email):
-        return waitlist_page("Enter a valid email address.", 400)
+        return waitlist_page("Google didn't send a usable email. Try another account.", 400)
     key = ip_key()
     # Behind nginx without GUEST_PROXIES=1 every visitor looks like 127.0.0.1: then the daily limit would block
     # everybody after a few signups, so it is skipped for a loopback address.
@@ -1063,7 +1065,7 @@ def waitlist_join():
                 return waitlist_page("Too many signups from this network today. Try again tomorrow.", 429)
         # INSERT OR IGNORE: an email that is already on the list gets the same thank-you (nobody can use this
         # form to find out who has signed up)
-        conn.execute("INSERT OR IGNORE INTO waitlist (email, grade, ip_hash) VALUES (?, ?, ?)", (email, grade, key))
+        conn.execute("INSERT OR IGNORE INTO waitlist (email, ip_hash) VALUES (?, ?)", (email, key))
     return redirect(url_for("index", joined="1"))
 
 
@@ -1131,20 +1133,33 @@ def finish_signup(username, grade):
 def google_start():
     if not GOOGLE_ENABLED:
         abort(404)
+    session.pop("waitlist_google", None)
+    return google_redirect()
+
+
+def google_redirect(**extra):
     # https on the live site (where cookies are secure), http for local testing
     scheme = "https" if app.config["SESSION_COOKIE_SECURE"] else "http"
-    return oauth.google.authorize_redirect(url_for("google_callback", _external=True, _scheme=scheme))
+    return oauth.google.authorize_redirect(url_for("google_callback", _external=True, _scheme=scheme), **extra)
 
 
 @app.route("/auth/google/callback")
 def google_callback():
     if not GOOGLE_ENABLED:
         abort(404)
+    waiting = session.pop("waitlist_google", None)      # set only by the waitlist button
     try:                    # also checks the state and Google's signature
-        sub = oauth.google.authorize_access_token()["userinfo"]["sub"]
+        info = oauth.google.authorize_access_token()["userinfo"]
+        sub = info["sub"]
     except Exception:       # cancelled, expired, or Google unreachable
         app.logger.warning("Google sign-in failed", exc_info=True)
+        if waiting:
+            return waitlist_page("Google didn't finish. Try again.", 400)
         return render_template("login.html", error="Google sign-in didn't finish. Try again.")
+    if waiting:
+        if not info.get("email_verified"):
+            return waitlist_page("Google couldn't confirm your email. Try another account.", 400)
+        return add_to_waitlist(info.get("email", "").strip().lower())
     with db() as conn:
         user = conn.execute("SELECT username, grade, banned FROM users WHERE google_sub = ?", (sub,)).fetchone()
     if user is None:        # new player: no account is made until they pick a username and class

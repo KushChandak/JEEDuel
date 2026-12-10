@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/question.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/waitlist.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/waitlist.css', v=2) }}">
       <script>document.documentElement.classList.add("js");</script>
   </head>
 
@@ -21,24 +21,16 @@
                 <p>We'll email you when your spot opens. Bring a friend: a duel needs two.</p>
               </div>
               {% else %}
-              <form class="wl-form" id="{{ fid }}" action="/waitlist" method="post" novalidate>
+              <form class="wl-form" id="{{ fid }}" action="{{ url_for('waitlist_google') }}" method="post">
                 {% if error %}<p class="wl-error" role="alert">{{ error }}</p>{% endif %}
-                <div class="wl-row">
-                  <label class="wl-sr" for="{{ fid }}-email">Email address</label>
-                  <input type="email" id="{{ fid }}-email" name="email" required maxlength="254" autocomplete="email" inputmode="email" placeholder="you@example.com">
-                  <button class="fd-btn" type="submit">Join the waitlist</button>
-                </div>
-                <div class="wl-row wl-class">
-                  <label class="wl-sr" for="{{ fid }}-class">Your class (optional)</label>
-                  <select id="{{ fid }}-class" name="class">
-                    <option value="">Your class (optional)</option>
-                    <option value="class11">Class 11</option>
-                    <option value="class12">Class 12</option>
-                    <option value="dropper">Dropper</option>
-                  </select>
-                </div>
-                <div class="wl-hp" aria-hidden="true"><label>Leave this empty <input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
-                <p class="wl-note">We only use your email to tell you when your spot opens. No spam, and we never share it.</p>
+                {% if google_enabled %}
+                <button class="wl-google" type="submit">
+                  <img src="{{ url_for('static', filename='img/google-g.svg') }}" alt="" width="20" height="20">
+                  Continue with Google
+                </button>
+                {% endif %}
+                <p class="wl-inapp" hidden>Google sign-in doesn't work inside this app. Open the menu and choose "Open in browser".</p>
+                <p class="wl-note">We only use your email to tell you when your spot opens. No spam, and we never share it. <a href="/privacy">Privacy policy</a></p>
               </form>
               {% endif %}
     {% endmacro %}
@@ -164,11 +156,15 @@
       document.querySelector("#signupbtn").addEventListener("click", function () {
         var target = document.querySelector("#join");
         if (target) { target.scrollIntoView({ behavior: "smooth", block: "center" }); }
-        var input = document.querySelector("#join-email");
-        if (input) { input.focus({ preventScroll: true }); }
+        var button = document.querySelector("#join .wl-google");
+        if (button) { button.focus({ preventScroll: true }); }
       });
+      // Google refuses sign-in inside Instagram's and Facebook's built-in browsers: say what to do
+      if (/Instagram|FBAN|FBAV/.test(navigator.userAgent)) {
+        document.querySelectorAll(".wl-inapp").forEach(function (p) { p.hidden = false; });
+      }
       {% if error %}
-      // after a rejected email the page reloads: bring the form back into view
+      // after a failed sign-up the page reloads: bring the form back into view
       (function () { var f = document.querySelector("#join"); if (f) { f.scrollIntoView({ block: "center" }); } })();
       {% endif %}
 
