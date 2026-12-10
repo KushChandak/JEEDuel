@@ -1,7 +1,8 @@
 CREATE TABLE IF NOT EXISTS users (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   username      TEXT NOT NULL UNIQUE,
-  password_hash TEXT NOT NULL,
+  password_hash TEXT NOT NULL,             -- '!' = no password (Google sign-in or guest)
+  google_sub    TEXT,                      -- Google's id for the account (unique index: app.py)
   grade         TEXT NOT NULL,
   xp            INTEGER NOT NULL DEFAULT 0,
 

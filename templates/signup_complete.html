@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/css/auth.css">
+    <title>Finish signing up</title>
+  <script src="{{ url_for('static', filename='js/grid-bg.js') }}" defer></script>
+</head>
+<body>
+  <div class="auth">
+    <main class="auth-main">
+      <a class="brand" href="/">JEE Duels</a>
+
+      <div>
+        <h1>One last step</h1>
+        <p class="tagline">Pick your username and class.</p>
+      </div>
+
+      {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+      <form action="{{ url_for('signup_complete') }}" method="POST">
+        <div class="field">
+          <label for="username">Username</label>
+          <input type="text" id="username" name="username" value="{{ username }}" required minlength="3" maxlength="20" autocomplete="username" pattern="[A-Za-z0-9_]{3,20}">
+          <span class="hint">3 to 20 letters, numbers or underscores</span>
+        </div>
+
+        <div class="field">
+          <span class="field-label" id="class-label">Your class</span>
+          <div class="classes" role="radiogroup" aria-labelledby="class-label">
+            <input type="radio" name="class" value="class11" id="class11" required{% if grade == "class11" %} checked{% endif %} />
+            <label for="class11">Class 11</label>
+            <input type="radio" name="class" value="class12" id="class12"{% if grade == "class12" %} checked{% endif %} />
+            <label for="class12">Class 12</label>
+            <input type="radio" name="class" value="dropper" id="dropper"{% if grade == "dropper" %} checked{% endif %} />
+            <label for="dropper">Dropper</label>
+          </div>
+        </div>
+
+        <input class="submit" type="submit" value="Start duelling">
+      </form>
+
+      <p class="alt">Already have an account? <a href="/login">Log in</a></p>
+    </main>
+
+    <aside class="quotes" aria-label="Quotes from science">
+      <figure class="quote math on">
+        <span class="subject">Maths</span>
+        <blockquote>"We may fly into the heavens or dive into the deep, but we must never forget that mathematics is the ultimate structural code of reality. To understand its laws is to decode the universe, bridging pure human thought with physical truth."</blockquote>
+        <figcaption>Max Tegmark, Our Mathematical Universe</figcaption>
+      </figure>
+      <figure class="quote phy">
+        <span class="subject">Physics</span>
+        <blockquote>"The first principle is that you must not fool yourself, and you are the easiest person to fool. Physics, and all of science, is a way of trying not to fool yourself. It is the discovery that things follow rules, that nature has a beautiful, intricate order, and that through careful observation, we can understand the universe without relying on dogma or superstition."</blockquote>
+        <figcaption>Richard Feynman, theoretical physicist</figcaption>
+      </figure>
+      <figure class="quote chem">
+        <span class="subject">Chemistry</span>
+        <blockquote>"Chemistry is the science of substances: their structure, their properties, and the reactions that change them into other substances. It is a living thing, an art, a logical system of thought, and a core pillar of human progress. Without it, we would lack the medicines that heal us, the materials that shelter us, and the foundational understanding of how life itself breathes, replicates, and sustains its existence across our world."</blockquote>
+        <figcaption>Linus Pauling</figcaption>
+      </figure>
+    </aside>
+  </div>
+
+  <script>
+      // rotate the quotes; stay on the first one if the visitor prefers reduced motion
+      (function () {
+        var items = document.querySelectorAll(".quote");
+        if (!items.length || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        var i = 0;
+        setInterval(function () {
+          items[i].classList.remove("on");
+          i = (i + 1) % items.length;
+          items[i].classList.add("on");
+        }, 10000);
+      })();
+    </script>
+</body>
+</html>

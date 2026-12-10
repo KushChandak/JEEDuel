@@ -193,3 +193,21 @@ input:-webkit-autofill:active {
   -webkit-box-shadow: 0 0 0 1000px #0f1217 inset !important;
   transition: background-color 9999s ease-in-out 0s;
 }
+
+/* ---------- Google sign-in ---------- */
+.oauth { display: flex; flex-direction: column; gap: 16px; margin-top: -12px; }
+.or { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 16px; }
+.or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.google {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  font-size: 19px;
+  font-weight: 600;
+}
+.google:hover { border-color: var(--muted); }

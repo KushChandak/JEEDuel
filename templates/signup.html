@@ -60,6 +60,13 @@
         <input class="submit" id="signupbtn" type="submit" value="Sign up">
       </form>
 
+      {% if google_enabled %}
+      <div class="oauth">
+        <span class="or">or</span>
+        <a class="google" href="{{ url_for('google_start') }}">Continue with Google</a>
+      </div>
+      {% endif %}
+
       <p class="alt">Already have an account? <a href="/login">Log in</a></p>
       <div class="links"><a href="" id="priv">Privacy policy</a><a href="https://www.coursera.org/in/articles/what-is-jee" id="wn">New to JEE?</a></div>
     </main>
