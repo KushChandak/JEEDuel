@@ -10,7 +10,6 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/game.css') }}?v=4">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/duel-setup.css') }}?v=3">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/practice_modes.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/skills-panel.css') }}?v=4">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile-fix.css') }}?v=1">
     <script src="{{ url_for('static', filename='js/grid-bg.js') }}" defer></script>
 </head>
@@ -53,7 +52,7 @@
           </span>
           <h2 id="rfTitle">Formula rapid fire</h2>
           <p>A fast duel on a 20 second timer, based on formulas only. Think quick, answer quicker.</p>
-          <div class="btn-row"><a class="btn" href="{{ url_for('formula_rapid') }}">Play</a><aside class="skills" aria-label="Skills required:"><p class="skills-t"> Required:</p><ul><li>Memory recall</li><li>Speed</li></ul></aside></div>
+          <div class="btn-row"><a class="btn" href="{{ url_for('formula_rapid') }}">Play</a></div>
         </section>
 
         <section class="card mode bot" aria-labelledby="dbTitle">
@@ -62,7 +61,7 @@
           </span>
           <h2 id="dbTitle">Doubles</h2>
           <p>Team up with a friend, or queue and get matched against a random team in a 2v2 duel.</p>
-          <div class="btn-row"><a class="btn blue" href="{{ url_for('doubles') }}">Play</a><aside class="skills" aria-label="Skills required:"><p class="skills-t"> Required:</p><ul><li>Trust</li><li>Teamwork</li></ul></aside></div>
+          <div class="btn-row"><a class="btn blue" href="{{ url_for('doubles') }}">Play</a></div>
         </section>
       </div>
     </main>

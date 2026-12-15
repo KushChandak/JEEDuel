@@ -21,6 +21,16 @@
       </div>
       
       {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+      {% if google_enabled %}
+      <div class="oauth">
+        <a class="google" href="{{ url_for('google_start') }}">
+          <img src="{{ url_for('static', filename='img/google-g.svg') }}" alt="" width="20" height="20" onerror="this.remove()">
+          Continue with Google
+        </a>
+        <span class="or">or</span>
+      </div>
+      {% endif %}
+
       <form action="/validatelogin" method="POST">
         <div class="field">
           <label for="username">Username</label>
@@ -44,7 +54,7 @@
       </form>
 
       <p class="alt">New here? <a href="/signup">Create an account</a></p>
-      <div class="links"><a href="" id="priv">Privacy policy</a><a href="" id="wn">What's new?</a></div>
+      <div class="links"><a href="/privacy" id="priv">Privacy policy</a><a href="" id="wn">What's new?</a></div>
     </main>
 
     <aside class="quotes" aria-label="Quotes from science">

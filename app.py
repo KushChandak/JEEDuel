@@ -20,6 +20,7 @@ from functools import wraps
 from flask import (Flask, Response, abort, flash, g, jsonify, redirect, render_template,
                    request, session, url_for)
 from markupsafe import Markup
+from authlib.integrations.flask_client import OAuth
 from flask_bcrypt import Bcrypt
 from flask_socketio import SocketIO, emit, join_room
 
@@ -39,7 +40,8 @@ WAITLIST_BYPASS_KEY = os.environ.get("WAITLIST_BYPASS_KEY", "")
 WAITLIST_PER_IP_PER_DAY = 5       # emails one network (IP address) may add per day (stops a script filling the list)
 WAITLIST_EMAIL_MAX = 254          # longest email address there is
 WAITLIST_SHOW_COUNT_FROM = 25     # the page says "N players are waiting" only from this many on (a tiny number looks bad)
-WAITLIST_CLOSED_ENDPOINTS = frozenset({"signup", "register", "login", "validatelogin"})
+WAITLIST_CLOSED_ENDPOINTS = frozenset({"signup", "register", "login", "validatelogin",
+                                       "google_start", "google_callback", "signup_complete"})
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 # ---------------------------------------------------------------- settings
@@ -280,7 +282,8 @@ GUEST_RESERVED = ("admin", "moderator", "staff", "support", "practicebot", "jdua
 GUEST_ENDPOINTS = frozenset({
     "static", "guest_page", "guest_wait", "guest_status",
     "duel", "duel_state", "duel_answer", "duel_skip", "duel_report", "duel_react", "result",
-    "avatar_image", "ping", "logout", "signup", "register", "login", "validatelogin", "index", "q"})
+    "avatar_image", "ping", "logout", "signup", "register", "login", "validatelogin", "index", "q",
+    "google_start", "google_callback", "signup_complete", "privacy"})
 
 # Referrals: a player shares /signup?ref=<their username>. When somebody signs up through it,
 # BOTH get REFERRAL_XP. Referral XP counts for the all-time XP (leaderboard) but NOT for the
@@ -326,6 +329,18 @@ app.secret_key = load_secret_key()
 app.config.update(SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_HTTPONLY=True,
                   SESSION_COOKIE_SECURE=os.environ.get("SESSION_COOKIE_SECURE", "0") == "1")
 bcrypt = Bcrypt(app)
+
+# "Continue with Google". Off (no button) until both environment variables are set.
+GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "")
+GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "")
+GOOGLE_ENABLED = bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)
+GOOGLE_PENDING_SECONDS = 15 * 60   # time to pick a username and class after Google sign-in
+oauth = OAuth(app)
+if GOOGLE_ENABLED:
+    # sign-in only needs "openid" (Google's permanent id). The waitlist asks for "email" too, see waitlist_google.
+    oauth.register("google", client_id=GOOGLE_CLIENT_ID, client_secret=GOOGLE_CLIENT_SECRET,
+                   server_metadata_url="https://accounts.google.com/.well-known/openid-configuration",
+                   client_kwargs={"scope": "openid"})
 # One Socket.IO connection per open page replaces the old polling loops. The game state is
 # still owned by the database: the server pushes a fresh snapshot when something changes.
 # "threading" keeps the normal Flask/Werkzeug setup (no eventlet/gevent needed).
@@ -435,7 +450,7 @@ def inject_admin():
     player's colour theme (the pages write it on <html data-theme="...">)."""
     return {"is_admin": g.get("is_admin", False), "csrf_token": csrf_token,
             "theme": g.get("theme", DEFAULT_THEME), "theme_choices": THEME_CHOICES,
-            "nav_tier": nav_tier}
+            "nav_tier": nav_tier, "google_enabled": GOOGLE_ENABLED}
 
 
 def nav_tier():
@@ -758,6 +773,14 @@ def add_doubles_schema(conn):
             conn.execute("ALTER TABLE doubles_players ADD COLUMN %s %s" % (col, kind))
 
 
+def add_google_schema(conn):
+    """users.google_sub: Google's permanent id for the account (NULL = password account). Safe to call again."""
+    cols = [r["name"] for r in conn.execute("PRAGMA table_info(users)")]
+    if cols and "google_sub" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN google_sub TEXT")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub)")
+
+
 def check_schema():
     """Stop with a clear message if the lobbies table is from the old version."""
     widen_lobby_slots()              # lobbies hold up to LOBBY_MAX_QUESTIONS questions: upgrades an older database by itself
@@ -766,6 +789,7 @@ def check_schema():
         add_theme_column(conn)       # the colour theme column is added here by itself, no init_db.py needed
         add_avatar_schema(conn)      # so are the profile picture columns and table
         add_guest_schema(conn)       # and the no-login challenge link tables + users.is_guest
+        add_google_schema(conn)      # and users.google_sub for Google sign-in
         add_notebooks_schema(conn)   # so are the named notebooks
         add_doubles_schema(conn)     # and the doubles (2v2) tables
         conn.execute(BOT_XP_SQL)     # (old: bot matches used to pay XP; nothing writes to it any more)
@@ -988,7 +1012,7 @@ def q():
 
 # ---------------------------------------------------------------- waitlist
 # While WAITLIST_MODE is True: the home page is templates/waitlist.html (the landing page with an email form),
-# and the four sign-up / log-in endpoints are closed. POST /waitlist stores the email. GET /admin/waitlist.csv
+# and the four sign-up / log-in endpoints are closed. The only way to join is "Continue with Google". GET /admin/waitlist.csv
 # (admins only) downloads the list. Nothing else about the app changes, and WAITLIST_MODE = False turns it all off.
 @app.before_request
 def waitlist_gate():
@@ -997,6 +1021,8 @@ def waitlist_gate():
         return None
     if session.get("waitlist_bypass"):
         return None
+    if request.endpoint == "google_callback" and session.get("waitlist_google"):
+        return None      # coming back from "join the waitlist with Google": that branch never logs anyone in
     sent = request.args.get("bypass", "")
     if WAITLIST_BYPASS_KEY and sent and hmac.compare_digest(sent.encode("utf-8"), WAITLIST_BYPASS_KEY.encode("utf-8")):
         session["waitlist_bypass"] = True
@@ -1014,18 +1040,18 @@ def waitlist_page(error=None, status=200):
                            min_q=MIN_QUESTIONS, max_q=MAX_QUESTIONS), status
 
 
-@app.route("/waitlist", methods=["POST"])
-def waitlist_join():
-    if not WAITLIST_MODE:
+@app.route("/waitlist/google", methods=["POST"])
+def waitlist_google():
+    if not WAITLIST_MODE or not GOOGLE_ENABLED:
         return redirect(url_for("index"))
-    if request.form.get("website", ""):          # the hidden field only a script fills in: pretend it worked
-        return redirect(url_for("index", joined="1"))
-    email = request.form.get("email", "").strip().lower()
-    grade = request.form.get("class", "").strip()
-    if grade not in GRADES:
-        grade = None
+    session["waitlist_google"] = True
+    return google_redirect(scope="openid email")
+
+
+def add_to_waitlist(email):
+    """Stores one email from Google and returns the page to show."""
     if len(email) > WAITLIST_EMAIL_MAX or not EMAIL_RE.match(email):
-        return waitlist_page("Enter a valid email address.", 400)
+        return waitlist_page("Google didn't send a usable email. Try another account.", 400)
     key = ip_key()
     # Behind nginx without GUEST_PROXIES=1 every visitor looks like 127.0.0.1: then the daily limit would block
     # everybody after a few signups, so it is skipped for a loopback address.
@@ -1039,7 +1065,7 @@ def waitlist_join():
                 return waitlist_page("Too many signups from this network today. Try again tomorrow.", 429)
         # INSERT OR IGNORE: an email that is already on the list gets the same thank-you (nobody can use this
         # form to find out who has signed up)
-        conn.execute("INSERT OR IGNORE INTO waitlist (email, grade, ip_hash) VALUES (?, ?, ?)", (email, grade, key))
+        conn.execute("INSERT OR IGNORE INTO waitlist (email, ip_hash) VALUES (?, ?)", (email, key))
     return redirect(url_for("index", joined="1"))
 
 
@@ -1083,17 +1109,101 @@ def register():
     if len(password.encode("utf-8")) > PASSWORD_MAX_BYTES:    # bytes, not characters: 'é' is 2 bytes
         return signup_page(f"Password is too long. Use at most {PASSWORD_MAX_BYTES} characters.")
     if create_user(username, password, grade):
-        session["username"] = username
-        session["grade"] = grade
-        ref = session.pop("ref", None)
-        if ref:
-            try:                        # the bonus must never break a signup
-                with db() as conn:
-                    apply_referral(conn, username, ref)
-            except sqlite3.Error:
-                pass
-        return redirect(url_for("home"))
+        return finish_signup(username, grade)
     return signup_page("That username is taken.")
+
+
+def finish_signup(username, grade):
+    """Logs a just-created account in and pays the referral bonus."""
+    session.pop("google_pending", None)
+    session["username"] = username
+    session["grade"] = grade
+    ref = session.pop("ref", None)
+    if ref:
+        try:                        # the bonus must never break a signup
+            with db() as conn:
+                apply_referral(conn, username, ref)
+        except sqlite3.Error:
+            pass
+    return redirect(url_for("home"))
+
+
+# ---------------------------------------------------------------- Google sign-in
+@app.route("/auth/google")
+def google_start():
+    if not GOOGLE_ENABLED:
+        abort(404)
+    session.pop("waitlist_google", None)
+    return google_redirect()
+
+
+def google_redirect(**extra):
+    # https on the live site (where cookies are secure), http for local testing
+    scheme = "https" if app.config["SESSION_COOKIE_SECURE"] else "http"
+    return oauth.google.authorize_redirect(url_for("google_callback", _external=True, _scheme=scheme), **extra)
+
+
+@app.route("/auth/google/callback")
+def google_callback():
+    if not GOOGLE_ENABLED:
+        abort(404)
+    waiting = session.pop("waitlist_google", None)      # set only by the waitlist button
+    try:                    # also checks the state and Google's signature
+        info = oauth.google.authorize_access_token()["userinfo"]
+        sub = info["sub"]
+    except Exception:       # cancelled, expired, or Google unreachable
+        app.logger.warning("Google sign-in failed", exc_info=True)
+        if waiting:
+            return waitlist_page("Google didn't finish. Try again.", 400)
+        return render_template("login.html", error="Google sign-in didn't finish. Try again.")
+    if waiting:
+        if not info.get("email_verified"):
+            return waitlist_page("Google couldn't confirm your email. Try another account.", 400)
+        return add_to_waitlist(info.get("email", "").strip().lower())
+    with db() as conn:
+        user = conn.execute("SELECT username, grade, banned FROM users WHERE google_sub = ?", (sub,)).fetchone()
+    if user is None:        # new player: no account is made until they pick a username and class
+        session["google_pending"] = {"sub": sub, "at": time.time()}
+        return redirect(url_for("signup_complete"))
+    if user["banned"]:
+        return render_template("login.html", error="This account has been banned.")
+    session.pop("google_pending", None)
+    session["username"] = user["username"]
+    session["grade"] = user["grade"]
+    return redirect(url_for("home"))
+
+
+@app.route("/signup/complete", methods=["GET", "POST"])
+def signup_complete():
+    pending = session.get("google_pending")
+    if not pending or time.time() - pending["at"] > GOOGLE_PENDING_SECONDS:
+        session.pop("google_pending", None)
+        return redirect(url_for("signup"))
+    username = request.form.get("username", "").strip()
+    grade = request.form.get("class", "").strip()
+    error = None
+    if request.method == "POST":
+        if not USERNAME_RE.match(username):
+            error = "Username: 3-20 letters, numbers or underscores."
+        elif grade not in GRADES:
+            error = "Pick your class from the list."
+        elif username.lower() == BOT_USERNAME.lower():
+            error = "That username is taken."
+        else:
+            try:            # '!' is not a password hash: this account can only log in with Google
+                with db() as conn:
+                    conn.execute("INSERT INTO users (username, password_hash, grade, google_sub) "
+                                 "VALUES (?, '!', ?, ?)", (username, grade, pending["sub"]))
+            except sqlite3.IntegrityError:
+                error = "That username is taken."
+            else:
+                return finish_signup(username, grade)
+    return render_template("signup_complete.html", error=error, username=username, grade=grade)
+
+
+@app.route("/privacy")
+def privacy():
+    return render_template("privacy.html")
 
 
 @app.route("/login")
@@ -1111,7 +1221,7 @@ def validatelogin():
         ).fetchone()
     # (a password over the bcrypt limit can't be anybody's, and checking it would raise an error.
     # The bot's password_hash is not a real hash, so it must be turned away BEFORE bcrypt sees it.)
-    if (user is None or user["is_bot"] or user["is_guest"] or len(password.encode("utf-8")) > PASSWORD_MAX_BYTES
+    if (user is None or user["is_bot"] or user["is_guest"] or user["password_hash"] == "!" or len(password.encode("utf-8")) > PASSWORD_MAX_BYTES
             or not bcrypt.check_password_hash(user["password_hash"], password)):
         return render_template("login.html", error="Wrong username or password.")
     if user["banned"]:      # (only said after a correct password; the reason stays private)
