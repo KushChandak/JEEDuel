@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="{{ theme }}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Skill Tree</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;800&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/game.css') }}?v=4">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/presence.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/skill-tree.css') }}?v=6">
+    {# No grid-bg.js here on purpose: the tree is drawn on a canvas that has its own faint grid, and the cursor-reactive
+       background of the other pages would be redrawn on every mouse move while you pan, which makes zooming choppy. #}
+</head>
+<body class="st-body" data-csrf="{{ csrf_token() }}" data-api="{{ url_for('skill_tree_api') }}" data-node="{{ url_for('skill_tree_node', node_id='__ID__') }}">
+    {% include "_nav.html" %}
+
+    {# Drawn by static/js/skill-tree.js from /api/skill-tree. A private self-reported record, nothing is checked. #}
+    <main class="st-page" id="stPage">
+      <div class="st-viewport" id="stViewport" tabindex="0" role="application" aria-label="Skill tree. Drag to move, scroll to zoom, click a topic to unlock it. Arrow keys move, plus and minus zoom, 0 shows everything.">
+        <canvas id="stCanvas"></canvas>
+      </div>
+
+      <div class="st-hud st-hud-right st-card" role="group" aria-label="Zoom">
+        <button type="button" id="stOut" aria-label="Zoom out">&minus;</button>
+        <span class="st-zoom" id="stZoom" aria-live="off">100%</span>
+        <button type="button" id="stIn" aria-label="Zoom in">+</button>
+        <button type="button" id="stFit">Fit all</button>
+      </div>
+
+      <div class="st-hud st-chips st-card" id="stChips" role="group" aria-label="Jump to a subject"></div>
+      <p class="st-hud st-hint st-card">Drag to move. Scroll to zoom. Click a locked topic to unlock it, or an unlocked one to edit it.</p>
+
+      <div class="st-panel" id="stPanel" role="dialog" aria-label="Topic details" hidden>
+        <button type="button" class="st-x" id="stPanelClose" aria-label="Close">&times;</button>
+        <p class="st-crumb" id="pCrumb"></p>
+        <h3 id="pName"></h3>
+        <p class="st-crumb" id="pTag" hidden></p>
+        <label class="st-lbl" for="pQs">Questions done</label>
+        <div class="st-qty">
+          <button type="button" id="pMinus" aria-label="One fewer question">&minus;</button>
+          <input id="pQs" type="number" inputmode="numeric" min="0" max="99999" step="1" value="0">
+          <button type="button" id="pPlus" aria-label="One more question">+</button>
+        </div>
+        <span class="st-lbl" id="pLvLbl">Proficiency</span>
+        <div class="st-levels" role="radiogroup" aria-labelledby="pLvLbl">
+          <button type="button" role="radio" aria-checked="false" data-level="basic">Basic</button>
+          <button type="button" role="radio" aria-checked="false" data-level="intermediate">Intermediate</button>
+          <button type="button" role="radio" aria-checked="false" data-level="mastered">Mastered</button>
+        </div>
+        <div class="st-rel" id="pRel" hidden>
+          <span class="st-lbl" id="pRelLbl">Related topics</span>
+          <ul id="pRelList" aria-labelledby="pRelLbl"></ul>
+        </div>
+        <div class="st-foot">
+          <span class="st-status" id="pStatus" aria-live="polite"></span>
+          <button type="button" class="st-relock" id="pRelock">Relock this skill</button>
+        </div>
+      </div>
+
+      <div class="st-ask" id="stAsk" role="dialog" aria-label="Previous topic" hidden>
+        <p class="st-ask-q">Have you completed the previous topic?</p>
+        <p class="st-ask-prev" id="aPrev"></p>
+        <div class="st-ask-btns">
+          <button type="button" class="st-ask-go" id="aGo"><span aria-hidden="true">&times;</span> Unlock anyway</button>
+          <button type="button" class="st-ask-back" id="aBack">Show previous topic</button>
+        </div>
+      </div>
+
+      <div class="st-tip" id="stTip" hidden></div>
+      <div class="st-msg" id="stMsg"><p>Loading your skill tree...</p></div>
+      <div class="st-toast" id="stToast" role="status"></div>
+    </main>
+
+    {% if show_intro %}
+    {# first visit only: closing it (button or Esc) is remembered for this account #}
+    <dialog class="st-intro" id="stIntro" data-seen="{{ url_for('skill_tree_intro_seen') }}" aria-labelledby="introTitle">
+      <h2 id="introTitle">Your Skill Tree is a personal journal</h2>
+      <p>It is a map of your JEE syllabus, and you are the one who fills it in.</p>
+      <p>You don’t have to grind duels or practice to mark anything. Click a topic you have studied, note how many questions you have done, and rate yourself:</p>
+      <ul class="st-intro-levels"><li>Basic</li><li>Intermediate</li><li>Mastered</li></ul>
+      <p>Nothing is checked, it earns no XP, and other players cannot see it. It is your own record, so it is only useful if you are true to yourself.</p>
+      <blockquote>Lying to yourself will feel good until people start asking for your rank instead of your phone number.</blockquote>
+      <form method="dialog"><button type="submit" autofocus>I’ll be honest</button></form>
+    </dialog>
+    <script>
+      (function () {
+        var d = document.getElementById('stIntro');
+        if (!d.showModal) return;
+        d.showModal();
+        d.addEventListener('close', function () {
+          fetch(d.dataset.seen, { method: 'POST', keepalive: true, credentials: 'same-origin',
+            headers: { 'X-CSRF-Token': document.body.dataset.csrf } }).catch(function () {});
+        });
+      })();
+    </script>
+    {% endif %}
+
+    <script src="{{ url_for('static', filename='js/skill-tree.js') }}?v=6" defer></script>
+</body>
+</html>

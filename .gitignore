@@ -5,3 +5,4 @@ __pycache__/
 *.db-wal
 *.db-shm
 .secret_key
+.dev_bypass_key

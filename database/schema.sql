@@ -759,3 +759,24 @@ CREATE TABLE IF NOT EXISTS squad_invites (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_squad_invite_open ON squad_invites(squad_id, to_user) WHERE status = 'pending';
 CREATE INDEX IF NOT EXISTS idx_squad_invite_to ON squad_invites(to_user, status);
+
+-- ============================================================================
+-- SKILL TREE (profile -> View skill tree): a PRIVATE self-reported tracker, like a journal.
+-- Nothing here is checked against duels or practice, gives XP, or is shown to other players.
+-- Nothing here changes an existing table, so  python init_db.py  is enough (no reset). app.py also creates it
+-- by itself at start-up (add_skill_schema), so both ways end with the same table.
+--  * One row = one UNLOCKED topic. A locked topic has no row. Chapter / subject / class boxes have no rows:
+--    the page lights them up when any topic under them is unlocked.
+--  * node_id is a topic id made in skill_syllabus.py (for example 11m-sets-power-set). There is NO foreign key
+--    on it: the syllabus is a Python file, not a table. A topic removed from the file keeps its row, unused.
+--  * questions is typed by the player (0 to 99999); level is basic / intermediate / mastered.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS skill_progress (
+  username    TEXT NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+  node_id     TEXT NOT NULL,
+  questions   INTEGER NOT NULL DEFAULT 0 CHECK (questions >= 0 AND questions <= 99999),
+  level       TEXT NOT NULL DEFAULT 'basic' CHECK (level IN ('basic', 'intermediate', 'mastered')),
+  unlocked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (username, node_id)
+);

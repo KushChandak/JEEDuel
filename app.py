@@ -24,6 +24,8 @@ from authlib.integrations.flask_client import OAuth
 from flask_bcrypt import Bcrypt
 from flask_socketio import SocketIO, emit, join_room
 
+from skill_syllabus import SYLLABUS_JSON, TOPICS as SKILL_TOPICS, links_json     # the JEE Main + Advanced syllabus of the Skill Tree page
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "duel.db")
 
@@ -185,6 +187,12 @@ NOTEBOOK_MAX_NOTEBOOKS = 20     # named notebooks one player can make
 NOTEBOOK_NAME_MAX = 40          # longest notebook name
 DEFAULT_NOTEBOOK_NAME = "My notebook"
 NOTEBOOK_SOURCES = ("duel", "bot", "solo", "daily")   # where a question was saved from (schema.sql has no CHECK on this)
+
+# Skill Tree (profile -> View skill tree): a PRIVATE self-reported tracker, like a journal. A player unlocks the topics
+# they have studied and types how many questions they did and how well they know it. Nothing here is checked against
+# duels or practice, it gives no XP and no other player can see it. The syllabus itself is in skill_syllabus.py.
+SKILL_LEVELS = ("basic", "intermediate", "mastered")   # schema.sql has the same CHECK
+SKILL_QUESTIONS_MAX = 99999     # most questions a player can type for one topic (schema.sql has the same limit)
 
 # Community tab: posts like "X just beat Y in a duel!" from the players you follow (and your own),
 # each with a congratulations button and comments. Practice-bot matches never make a post.
@@ -781,6 +789,25 @@ def add_google_schema(conn):
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub)")
 
 
+SKILL_PROGRESS_SQL = (
+    "CREATE TABLE IF NOT EXISTS skill_progress ("
+    "username TEXT NOT NULL REFERENCES users(username) ON DELETE CASCADE, "
+    "node_id TEXT NOT NULL, "                      # a topic id from skill_syllabus.py, for example 11m-sets-power-set
+    "questions INTEGER NOT NULL DEFAULT 0 CHECK (questions >= 0 AND questions <= 99999), "
+    "level TEXT NOT NULL DEFAULT 'basic' CHECK (level IN ('basic', 'intermediate', 'mastered')), "
+    "unlocked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+    "updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+    "PRIMARY KEY (username, node_id))")
+
+
+def add_skill_schema(conn):
+    """The Skill Tree tables (safe to call again). Only UNLOCKED topics have a row; a locked topic has none."""
+    conn.execute(SKILL_PROGRESS_SQL)
+    # who has already closed the first-visit note of the Skill Tree page
+    conn.execute("CREATE TABLE IF NOT EXISTS skill_intro_seen ("
+                 "username TEXT PRIMARY KEY REFERENCES users(username) ON DELETE CASCADE)")
+
+
 def check_schema():
     """Stop with a clear message if the lobbies table is from the old version."""
     widen_lobby_slots()              # lobbies hold up to LOBBY_MAX_QUESTIONS questions: upgrades an older database by itself
@@ -792,6 +819,7 @@ def check_schema():
         add_google_schema(conn)      # and users.google_sub for Google sign-in
         add_notebooks_schema(conn)   # so are the named notebooks
         add_doubles_schema(conn)     # and the doubles (2v2) tables
+        add_skill_schema(conn)       # and the Skill Tree table
         conn.execute(BOT_XP_SQL)     # (old: bot matches used to pay XP; nothing writes to it any more)
         conn.execute(BOT_ELO_SQL)    # the table that records each bot match's rating change
         conn.execute("CREATE INDEX IF NOT EXISTS idx_bot_elo_user ON bot_elo(username, finished_at)")
@@ -4383,6 +4411,85 @@ def set_theme():
     if wants_json:
         return jsonify(theme=theme)
     return redirect(url_for("profile"))
+
+
+# ---------------------------------------------------------------- skill tree
+# A private journal, see SKILL_LEVELS above. A row in skill_progress = "this topic is unlocked". The boxes above a
+# topic (chapter, subject, class) have no rows: the page lights them up when any topic under them is unlocked.
+def skill_node_json(row):
+    return {"questions": row["questions"], "level": row["level"],
+            "unlocked_at": row["unlocked_at"], "updated_at": row["updated_at"]}
+
+
+@app.route("/skill-tree")
+@login_required
+def skill_tree():
+    """The Skill Tree page (profile -> View skill tree). Everything is drawn by static/js/skill-tree.js."""
+    with db() as conn:
+        seen = conn.execute("SELECT 1 FROM skill_intro_seen WHERE username = ?", (session["username"],)).fetchone()
+    return render_template("skill_tree.html", username=session["username"], show_intro=seen is None)
+
+
+@app.route("/api/skill-tree-intro", methods=["POST"])
+@login_required
+def skill_tree_intro_seen():
+    """The player closed the first-visit note, so it is not shown to them again (on any device)."""
+    if not csrf_ok():
+        return jsonify(error="bad request"), 400
+    with db() as conn:
+        conn.execute("INSERT OR IGNORE INTO skill_intro_seen (username) VALUES (?)", (session["username"],))
+    return jsonify(result="ok")
+
+
+@app.route("/api/skill-tree")
+@login_required
+def skill_tree_api():
+    """The syllabus tree plus this player's unlocked topics: {node_id: {questions, level, ...}}.
+    A saved row whose topic was later removed from skill_syllabus.py is simply not sent."""
+    with db() as conn:
+        rows = conn.execute("SELECT node_id, questions, level, unlocked_at, updated_at FROM skill_progress "
+                            "WHERE username = ?", (session["username"],)).fetchall()
+    progress = {r["node_id"]: skill_node_json(r) for r in rows if r["node_id"] in SKILL_TOPICS}
+    return no_store(jsonify(tree=SYLLABUS_JSON, progress=progress, levels=SKILL_LEVELS,
+                            questions_max=SKILL_QUESTIONS_MAX, links=links_json()))
+
+
+@app.route("/api/skill-tree/<node_id>", methods=["POST", "DELETE"])
+@login_required
+def skill_tree_node(node_id):
+    """POST: unlock a topic and/or edit it. JSON (both optional): questions (0 to SKILL_QUESTIONS_MAX), level.
+    A new unlock without them starts at 0 questions and 'basic'; on an unlocked topic only the sent fields change.
+    Unlocking twice is harmless. DELETE: lock the topic again (what was typed for it is deleted)."""
+    if not csrf_ok():
+        return jsonify(error="bad request"), 400
+    if node_id not in SKILL_TOPICS:
+        return jsonify(error="not found"), 404
+    me = session["username"]
+    if request.method == "DELETE":
+        with db() as conn:
+            cur = conn.execute("DELETE FROM skill_progress WHERE username = ? AND node_id = ?", (me, node_id))
+        return jsonify(result="ok", removed=cur.rowcount > 0)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error="bad request"), 400
+    questions, level = data.get("questions"), data.get("level")
+    if questions is not None and (not isinstance(questions, int) or isinstance(questions, bool)
+                                  or not 0 <= questions <= SKILL_QUESTIONS_MAX):
+        return jsonify(error="bad questions", limit=SKILL_QUESTIONS_MAX), 400
+    if level is not None and level not in SKILL_LEVELS:
+        return jsonify(error="bad level"), 400
+    with db() as conn:
+        cur = conn.execute("INSERT OR IGNORE INTO skill_progress (username, node_id, questions, level) "
+                           "VALUES (?, ?, ?, ?)", (me, node_id, questions or 0, level or "basic"))
+        created = cur.rowcount == 1
+        if not created and (questions is not None or level is not None):
+            conn.execute("UPDATE skill_progress SET questions = COALESCE(?, questions), level = COALESCE(?, level), "
+                         "updated_at = CURRENT_TIMESTAMP WHERE username = ? AND node_id = ?",
+                         (questions, level, me, node_id))
+        row = conn.execute("SELECT questions, level, unlocked_at, updated_at FROM skill_progress "
+                           "WHERE username = ? AND node_id = ?", (me, node_id)).fetchone()
+    return no_store(jsonify(node=skill_node_json(row), created=created)), (201 if created else 200)
+
 
 
 @app.route("/profile/<username>")
@@ -8436,4 +8543,4 @@ if __name__ == "__main__":
     # through a tunnel or hosting it: debug mode lets visitors run code.
     # One process only: the rooms and the realtime loop live in memory.
     socketio.run(app, host="127.0.0.1", port=5000, debug=False,
-                 allow_unsafe_werkzeug=True)
+                 allow_unsafe_werkzeug=True)

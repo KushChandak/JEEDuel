@@ -10,6 +10,11 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/game.css') }}?v=6">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/presence.css') }}">
     <style>
+      /* "View skill tree": pinned to the top right of the card. The slot has no height, so nothing below moves down. */
+      .prof-tree-slot { position: relative; height: 0; }
+      .card .prof-tree { position: absolute; top: 0; right: 0; box-sizing: border-box; min-height: 48px; padding: 0 22px; font-size: 18px; line-height: 1.2; white-space: nowrap; }
+      /* keep the text beside it from running underneath */
+      .prof-tree-slot ~ .details, .prof-tree-slot ~ .social { padding-right: 200px; }
     </style>
     <style>
       /* "Not opened" slice (grey). Kept here too so it shows even if game.css is cached. */
@@ -64,7 +69,7 @@
       <section class="card wide">
         {% for m in get_flashed_messages() %}<p class="error">{{ m }}</p>{% endfor %}
         {% if is_self %}
-          <p>Your profile</p>
+          <div class="prof-tree-slot"><a class="btn blue prof-tree" href="{{ url_for('skill_tree') }}">View skill tree</a></div>
           <div class="details">
             <span>Username: <strong>{{ user.username }}</strong></span>
             <span>Class: <strong>{{ {'class11': 'Class 11', 'class12': 'Class 12', 'dropper': 'Dropper'}.get(user.grade, user.grade) }}</strong></span>
