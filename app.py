@@ -34,7 +34,7 @@ DB_PATH = os.path.join(BASE_DIR, "duel.db")
 #         are closed: they send every visitor back to the waitlist. Nobody can start a duel, see a question or
 #         create an account. A player who is ALREADY logged in keeps their session and keeps playing.
 # False = the normal app (landing page, sign up, log in). The emails collected stay in the waitlist table.
-WAITLIST_MODE = True
+WAITLIST_MODE = False
 # Your own way in while the waitlist is on. Set the environment variable WAITLIST_BYPASS_KEY to a long random
 # string, then open  https://jee.duels.in/login?bypass=<that string>  once: this browser can then log in and
 # sign up as usual (until you log out). Leave it unset and there is no way in except turning WAITLIST_MODE off.
@@ -8543,4 +8543,4 @@ if __name__ == "__main__":
     # through a tunnel or hosting it: debug mode lets visitors run code.
     # One process only: the rooms and the realtime loop live in memory.
     socketio.run(app, host="127.0.0.1", port=5000, debug=False,
-                 allow_unsafe_werkzeug=True)
+                 allow_unsafe_werkzeug=True)
