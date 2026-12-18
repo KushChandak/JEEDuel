@@ -3,6 +3,7 @@
 const statusText = document.getElementById("statusText");
 
 const socket = io({ withCredentials: true });
+if (window.bindPresence) window.bindPresence(socket);
 
 socket.on("connect", () => {
   socket.emit("join_lobby", { code: CODE });

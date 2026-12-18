@@ -649,6 +649,7 @@ submitBtn.addEventListener("click", submitAnswer);
 
 // ---- the server pushes the duel state; answers / skips / reactions stay normal HTTP POSTs
 const socket = io({ withCredentials: true });
+if (window.bindPresence) window.bindPresence(socket);   // visible tab = online, hidden or closed = offline
 socket.on("connect", () => {
   $("conn").hidden = true;
   socket.emit("join_duel", { code: CODE, away: document.hidden });

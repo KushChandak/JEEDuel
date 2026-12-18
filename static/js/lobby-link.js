@@ -8,6 +8,7 @@
   var copyBtn = document.getElementById("glCopy");
 
   var socket = io({ withCredentials: true });
+  if (window.bindPresence) window.bindPresence(socket);
   socket.on("connect", function () { socket.emit("join_lobby", { code: CODE }); });
   socket.on("lobby", function (data) {
     if (!data) return;

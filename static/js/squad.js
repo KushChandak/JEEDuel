@@ -470,10 +470,23 @@
     delete cards[c.id];
     c.el.classList.add("leaving");
     setTimeout(function () { if (c.el.parentNode) c.el.parentNode.removeChild(c.el); }, 180);
+    refreshSquadAlert();
+  }
+
+  // shared tab alert (invites.js): dot on the logo + blinking title while a squad invite waits
+  function refreshSquadAlert() {
+    if (!window.TabAlert) return;
+    var ids = Object.keys(cards).filter(function (id) { return !cards[id].resolved; });
+    var from = "";
+    if (ids.length) {
+      var top = ids.reduce(function (a, b) { return Number(b) > Number(a) ? b : a; });
+      from = (cards[top] && cards[top].from) || "";
+    }
+    window.TabAlert.set("squad", ids.length, from);
   }
 
   function makeCard(inv) {
-    var c = { id: inv.id, busy: false };
+    var c = { id: inv.id, from: inv.from || "", busy: false, resolved: false };
     c.el = el("article", "invite-card sq-invite");
     var head = el("div", "invite-head");
     var mark = el("span", "invite-mark");
@@ -525,8 +538,21 @@
       if (d.result === "declined") { removeCard(c); return; }
       c.join.disabled = c.no.disabled = false;
       if (d.result === "in_squad") { sayCard(c, "You are already in a squad. Leave it first."); return; }
-      if (d.result === "full") { sayCard(c, "That squad is full."); setTimeout(function () { removeCard(c); }, 2500); return; }
-      if (d.result === "gone") { sayCard(c, "This invite is no longer available."); c.join.hidden = c.no.hidden = true; setTimeout(function () { removeCard(c); }, 2500); return; }
+      if (d.result === "full") {
+        c.resolved = true;
+        refreshSquadAlert();
+        sayCard(c, "That squad is full.");
+        setTimeout(function () { removeCard(c); }, 2500);
+        return;
+      }
+      if (d.result === "gone") {
+        c.resolved = true;
+        refreshSquadAlert();
+        sayCard(c, "This invite is no longer available.");
+        c.join.hidden = c.no.hidden = true;
+        setTimeout(function () { removeCard(c); }, 2500);
+        return;
+      }
       sayCard(c, "Something went wrong. Try again.");
     }).catch(function () {
       c.busy = false;
@@ -546,6 +572,7 @@
       }
     });
     Object.keys(cards).forEach(function (id) { if (!seen[id]) removeCard(cards[id]); });
+    refreshSquadAlert();
   }
 
   function loadInvites() {

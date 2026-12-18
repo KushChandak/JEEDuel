@@ -115,6 +115,7 @@
       }
     </style>
     <script src="{{ url_for('static', filename='js/socket.io.min.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/presence.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/confetti.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/gsap.min.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/vs-intro.js') }}?v=9" defer></script>
@@ -131,6 +132,7 @@
           <span class="vs-chip el-{{ c.elo.tier }}">{% if c.elo.ranked %}<svg class="el-icon" viewBox="0 0 64 64" aria-hidden="true"><use href="#el-{{ c.elo.tier }}"/></svg>{% endif %}<span class="t"><small>{{ u }} &middot; {{ c.elo.subject|capitalize }} tier</small><b>{{ c.elo.tier_name if c.elo.ranked else 'Unranked' }}</b></span></span>{% endfor %}
         </div>{% endmacro %}
     <script>
+        window.PRESENCE_EXTERNAL = true;          // doubles-duel.js binds presence to its own socket
         const CODE = {{ code | tojson }};
         const ME = {{ me | tojson }};
     </script>

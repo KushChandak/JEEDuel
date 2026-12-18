@@ -30,6 +30,118 @@
   var polling = false;
   var socket = window.appSocket || null;
 
+  /* ---------------------------------------------------------------- waiting-request alert
+   * Shared tab alert (squad.js reports squad invites too): while a request is waiting, a red
+   * dot sits on the site logo (browser-tab favicon + top-bar brand) and the page title blinks
+   * between its normal text and the alert text. All of it clears when nothing is pending. */
+  var alertSources = {};                               // "duel" / "squad" -> { count, from }
+  var alertOn = false;
+  var baseTitle = "";
+  var titleTimer = null;
+  var titleFlip = false;
+  var faviconLink = null;
+  var faviconBase = "/favicon.ico";
+  var brandEl = document.querySelector(".topbar .brand");
+
+  function drawFaviconDot() {
+    var img = new Image();
+    img.onload = function () {
+      if (!alertOn) return;
+      try {
+        var size = 64;
+        var canvas = document.createElement("canvas");
+        canvas.width = canvas.height = size;
+        var ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, size, size);
+        ctx.beginPath();
+        ctx.arc(size - 15, 15, 12, 0, Math.PI * 2);
+        ctx.fillStyle = "#ff2d2d";
+        ctx.fill();
+        ctx.lineWidth = 5;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+        if (faviconLink) faviconLink.href = canvas.toDataURL("image/png");
+      } catch (e) { /* canvas unavailable: the brand dot and title still show */ }
+    };
+    img.onerror = function () {};
+    img.src = faviconBase;
+  }
+
+  function setFaviconDot(on) {
+    if (!faviconLink) {
+      faviconLink = document.querySelector('link[rel~="icon"]');
+      if (faviconLink) {
+        faviconBase = faviconLink.getAttribute("href") || "/favicon.ico";
+      } else {
+        faviconLink = document.createElement("link");
+        faviconLink.rel = "icon";
+        document.head.appendChild(faviconLink);
+      }
+    }
+    if (on) drawFaviconDot();
+    else faviconLink.href = faviconBase;
+  }
+
+  function alertTitle() {
+    var duel = alertSources.duel;
+    var squad = alertSources.squad;
+    if (duel && duel.count > 0) {
+      if (duel.count > 1) return duel.count + " duel invites waiting!";
+      return (duel.from ? duel.from + " " : "Someone ") + "wants to duel!";
+    }
+    if (squad && squad.count > 0) {
+      if (squad.count > 1) return squad.count + " squad invites waiting!";
+      return (squad.from ? squad.from + " " : "Someone ") + "invited you to a squad!";
+    }
+    return "";
+  }
+
+  function paintTitle() {
+    titleFlip = !titleFlip;
+    document.title = titleFlip ? alertTitle() : baseTitle;
+  }
+
+  function refreshAlert() {
+    var active = Object.keys(alertSources).some(function (k) { return alertSources[k].count > 0; });
+    if (!active) {
+      if (!alertOn) return;
+      alertOn = false;
+      clearInterval(titleTimer);
+      titleTimer = null;
+      document.title = baseTitle;
+      if (brandEl) brandEl.classList.remove("has-alert");
+      setFaviconDot(false);
+      return;
+    }
+    if (!alertOn) {
+      alertOn = true;
+      baseTitle = document.title;
+      titleFlip = false;
+      if (brandEl) brandEl.classList.add("has-alert");
+      setFaviconDot(true);
+      paintTitle();                                    // show the alert title at once, then blink
+      titleTimer = setInterval(paintTitle, 1000);
+    }
+  }
+
+  window.TabAlert = {
+    set: function (source, count, from) {
+      if (count > 0) alertSources[source] = { count: count, from: from || "" };
+      else delete alertSources[source];
+      refreshAlert();
+    }
+  };
+
+  function refreshDuelAlert() {
+    var ids = stopped ? [] : Object.keys(cards).filter(function (id) { return !cards[id].resolved; });
+    var from = "";
+    if (ids.length) {
+      var top = ids.reduce(function (a, b) { return Number(b) > Number(a) ? b : a; });
+      from = (cards[top] && cards[top].from) || "";
+    }
+    window.TabAlert.set("duel", ids.length, from);
+  }
+
   var root = document.createElement("section");
   root.className = "invite-popups";
   root.setAttribute("aria-label", "Duel invites");
@@ -139,6 +251,7 @@
     delete cards[c.id];
     c.el.classList.add("leaving");
     setTimeout(function () { if (c.el.parentNode) c.el.parentNode.removeChild(c.el); }, 180);
+    refreshDuelAlert();
   }
 
   /* ---------------------------------------------------------------- answering */
@@ -163,6 +276,7 @@
     }).then(function (d) {
       if (d.result === "accepted" && d.url) {
         stopped = true;                               // leaving: keep the cards as they are
+        refreshDuelAlert();                           // stop the logo dot / title blink now
         say(c, "Starting your duel...");
         window.location.href = d.url;
         return;
@@ -170,6 +284,7 @@
       if (d.result === "declined") { remove(c); return; }
       if (d.result === "gone") {
         c.resolved = true;
+        refreshDuelAlert();                           // this invite no longer counts
         say(c, goneText(c, d.reason));
         c.accept.hidden = true;
         c.decline.hidden = true;
@@ -194,8 +309,9 @@
   /* ---------------------------------------------------------------- push / fallback */
   function sync(data) {
     var seen = {};
-    // the server sends newest first; building oldest first puts the newest on top
-    (data.invites || []).slice().reverse().forEach(function (inv) {
+    var list = data.invites || [];
+    // building oldest first puts the newest on top
+    list.slice().reverse().forEach(function (inv) {
       seen[inv.id] = true;
       var c = cards[inv.id];
       if (!c) {
@@ -209,6 +325,7 @@
       var c = cards[id];
       if (!seen[id] && !c.busy && !c.resolved) remove(c);   // cancelled or expired meanwhile
     });
+    refreshDuelAlert();
   }
 
   function poll() {
@@ -241,7 +358,7 @@
   if (socket) {
     socket.on("invites", function (data) { if (!stopped) sync(data || {}); });
     socket.on("connect", function () { poll(); });   // resync once after a reconnect
-    socket.on("force_logout", function () { stopped = true; });
+    socket.on("force_logout", function () { stopped = true; refreshDuelAlert(); });
     poll();                                          // one initial snapshot
   } else {
     setInterval(poll, FALLBACK_MS);

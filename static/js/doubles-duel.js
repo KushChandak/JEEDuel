@@ -436,6 +436,7 @@ document.addEventListener("keydown", (e) => {      // A-D and 1-4 pick too
 
 // ---- the server pushes this player's state; picks stay normal HTTP POSTs
 const socket = io({ withCredentials: true });
+if (window.bindPresence) window.bindPresence(socket);   // visible tab = online, hidden or closed = offline
 socket.on("connect", () => {
   $("conn").hidden = true;
   socket.emit("join_doubles", { code: CODE, away: document.hidden });

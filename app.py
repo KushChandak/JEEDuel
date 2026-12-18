@@ -253,10 +253,12 @@ DAILY_XP = 58                   # XP for answering today's question correctly
 DAILY_NO_REPEAT_DAYS = 365      # a question is not picked again within this many days
 IST = timezone(timedelta(hours=5, minutes=30))   # India has no daylight saving: a fixed offset is enough
 
-# Presence ("Online" / "Offline" on profiles and the leaderboard). A player is online if the
-# site has heard from them in the last ONLINE_SECONDS. The time is saved at most every
-# PRESENCE_WRITE_SECONDS, so the duel pages that poll every second don't write to the
-# database every second. The pages ping every 30 seconds while the tab is visible.
+# Presence ("Online" / "Offline" on profiles and the leaderboard). A player is online only
+# while their tab is VISIBLE and still heartbeating: the time is written by the 30-second
+# ping from a visible tab (presence.js), never by normal requests or the realtime ticker.
+# A tab that hides (or closes) clears last_seen at once when it was their last visible tab,
+# so a background tab that keeps polling still counts as offline. ONLINE_SECONDS is the
+# safety net for a visible tab whose pings stopped (frozen browser, lost network).
 ONLINE_SECONDS = 90
 PRESENCE_WRITE_SECONDS = 30
 
@@ -431,18 +433,14 @@ def check_account():
     me = session.get("username")
     if not me or request.endpoint == "static":
         return
-    now = time.time()
     with db() as conn:
-        query = "SELECT banned, is_admin, is_guest, last_seen, theme FROM users WHERE username = ?"
+        query = "SELECT banned, is_admin, is_guest, theme FROM users WHERE username = ?"
         try:
             row = conn.execute(query, (me,)).fetchone()
         except sqlite3.OperationalError:          # users.theme / users.is_guest is missing (a fresh init_db.py ran): add it once
             add_theme_column(conn)
             add_guest_schema(conn)
             row = conn.execute(query, (me,)).fetchone()
-        if row is not None and not row["banned"]:
-            if row["last_seen"] is None or now - row["last_seen"] >= PRESENCE_WRITE_SECONDS:
-                conn.execute("UPDATE users SET last_seen = ? WHERE username = ?", (now, me))
     if row is None or row["banned"]:
         session.clear()
         return
@@ -1262,8 +1260,32 @@ def validatelogin():
 @app.route("/api/ping", methods=["POST"])
 @login_required
 def ping():
-    """Heartbeat from presence.js. check_account() has already saved the time for this
-    request, so there is nothing to do here but answer."""
+    """Heartbeat from presence.js when the socket is unavailable. Each fallback tab sends its own
+    id; {"hidden": true} removes that tab and the player goes offline only when no visible tab
+    (socket or fallback) is left. A visible beat marks the player online at once."""
+    me = session["username"]
+    data = request.get_json(silent=True) or {}
+    hidden = bool(data.get("hidden"))
+    tab = data.get("tab")
+    tab = tab[:80] if isinstance(tab, str) and tab else "default"
+    now = time.time()
+    with _presence_lock:
+        with _rt_lock:
+            _prune_http_tabs(me, now)
+            tabs = _http_tabs.setdefault(me, {})
+            if hidden:
+                tabs.pop(tab, None)
+            else:
+                tabs[tab] = now
+            if not tabs:
+                _http_tabs.pop(me, None)
+            any_visible = bool(_visible_sids.get(me)) or bool(_http_tabs.get(me))
+        with db() as conn:
+            if hidden:
+                if not any_visible:
+                    conn.execute("UPDATE users SET last_seen = NULL WHERE username = ?", (me,))
+            else:
+                conn.execute("UPDATE users SET last_seen = ? WHERE username = ?", (now, me))
     return ("", 204)
 
 
@@ -7327,6 +7349,9 @@ def feed_mark_seen():
 # touch()/host_seen is the heartbeat that stops a player from forfeiting.
 _rt_lock = threading.RLock()
 _user_sids = {}          # username -> set of socket ids (one per open page)
+_visible_sids = {}       # username -> set of socket ids whose tab is VISIBLE (presence)
+_presence_lock = threading.RLock()   # serialises a presence change: _visible_sids/_http_tabs + last_seen
+_http_tabs = {}          # username -> {tab id: last beat} for tabs using the /api/ping fallback
 _duel_rooms = {}         # code -> {sid: username}
 _lobby_rooms = {}        # code -> {sid: username}
 _duel_hidden = {}        # (code, username) -> set of sids whose tab is hidden
@@ -7373,13 +7398,17 @@ def _invites_fingerprint(payload):
                 for i in (payload or {}).get("invites", [])])
 
 
-def mark_user_seen(conn, me, now=None):
-    """Presence ("Online" on profiles) for socket activity. Writes at most every
-    PRESENCE_WRITE_SECONDS, like check_account() does for normal requests."""
+def mark_user_seen(conn, me, now=None, force=False):
+    """Writes the presence timestamp (last_seen). Called ONLY for visible-tab signals
+    (socket "presence"/"ping", the /api/ping fallback) - never from the ticker or normal
+    requests, so a hidden tab that keeps polling cannot keep the player "Online"."""
     now = time.time() if now is None else now
-    conn.execute("UPDATE users SET last_seen = ? WHERE username = ? "
-                 "AND (last_seen IS NULL OR last_seen <= ?)",
-                 (now, me, now - PRESENCE_WRITE_SECONDS))
+    if force:
+        conn.execute("UPDATE users SET last_seen = ? WHERE username = ?", (now, me))
+    else:
+        conn.execute("UPDATE users SET last_seen = ? WHERE username = ? "
+                     "AND (last_seen IS NULL OR last_seen <= ?)",
+                     (now, me, now - PRESENCE_WRITE_SECONDS))
 
 
 def _socket_me():
@@ -7392,8 +7421,71 @@ def _socket_me():
         row = conn.execute("SELECT banned FROM users WHERE username = ?", (me,)).fetchone()
         if row is None or row["banned"]:
             return None
-        mark_user_seen(conn, me)
     return me
+
+
+def _prune_http_tabs(me, now):
+    """Drop fallback-tab beats older than ONLINE_SECONDS (a closed tab that never sent its
+    last beat). Needs _presence_lock."""
+    tabs = _http_tabs.get(me)
+    if not tabs:
+        return
+    for tab in [t for t, ts in tabs.items() if now - ts >= ONLINE_SECONDS]:
+        tabs.pop(tab, None)
+    if not tabs:
+        _http_tabs.pop(me, None)
+
+
+def _set_presence_visible(me, sid, visible):
+    """Record whether one socket's tab (sid) is visible and update users.last_seen:
+    a visible tab marks the player Online at once; hiding the LAST visible tab clears it,
+    so a hidden tab that keeps polling the server is Offline. Other visible tabs (socket
+    or /api/ping fallback) keep the player Online. Raises if the DB is unavailable (callers
+    catch and log)."""
+    # _presence_lock spans the state change AND the last_seen write, so a hide on one tab
+    # cannot land after a show on another tab and leave a visible player Offline.
+    with _presence_lock:
+        now = time.time()
+        with _rt_lock:
+            sids = _visible_sids.setdefault(me, set())
+            if visible:
+                sids.add(sid)
+            else:
+                sids.discard(sid)
+            if not sids:
+                _visible_sids.pop(me, None)
+            _prune_http_tabs(me, now)
+            any_visible = bool(sids) or bool(_http_tabs.get(me))
+        with db() as conn:
+            row = conn.execute("SELECT banned FROM users WHERE username = ?", (me,)).fetchone()
+            if row is None or row["banned"]:
+                return
+            if visible:
+                mark_user_seen(conn, me, force=True)
+            elif not any_visible:
+                conn.execute("UPDATE users SET last_seen = NULL WHERE username = ?", (me,))
+
+
+def _forget_visible_sid(sid, me):
+    """A socket closed: if it was the last visible tab, the player is offline at once."""
+    with _presence_lock:
+        now = time.time()
+        with _rt_lock:
+            sids = _visible_sids.get(me)
+            if not sids or sid not in sids:
+                return
+            sids.discard(sid)
+            if not sids:
+                _visible_sids.pop(me, None)
+            _prune_http_tabs(me, now)
+            any_visible = bool(sids) or bool(_http_tabs.get(me))
+        if any_visible:
+            return
+        try:
+            with db() as conn:
+                conn.execute("UPDATE users SET last_seen = NULL WHERE username = ?", (me,))
+        except Exception:
+            app.logger.exception("could not clear presence of %s", me)
 
 
 def _current_or_logout():
@@ -7585,6 +7677,8 @@ def on_disconnect(*args):
         _apply_away(*duel_hit)
     if dbl_hit and dbl_still_here:                    # doubles: same rule (the flag stays when their last tab closes)
         _apply_doubles_away(*dbl_hit)
+    if user:
+        _forget_visible_sid(sid, user)
     if lobby_hit:
         socketio.start_background_task(_cancel_abandoned_invite_lobby, *lobby_hit)
 
@@ -7712,8 +7806,35 @@ def on_doubles_away(data):
 
 @socketio.on("ping")
 def on_ping(data=None):
-    """Presence heartbeat from presence.js (only while the tab is visible)."""
-    _socket_me()
+    """Presence heartbeat from a VISIBLE tab (presence.js / the standalone pages' bindPresence).
+    Marks the player seen only if this socket's tab currently reports itself visible."""
+    me = _current_or_logout()
+    if me is None:
+        return
+    with _rt_lock:
+        visible = request.sid in _visible_sids.get(me, ())
+    if not visible:
+        return
+    try:
+        with db() as conn:
+            mark_user_seen(conn, me)
+    except Exception:
+        app.logger.exception("could not update presence of %s", me)
+
+
+@socketio.on("presence")
+def on_presence(data=None):
+    """Tab visibility report (presence.js): {hidden: true} when the tab goes to the background,
+    {hidden: false} when it comes back. Also sent right after connect so a tab opened in the
+    background starts Offline."""
+    me = _current_or_logout()
+    if me is None:
+        return
+    data = data if isinstance(data, dict) else {}
+    try:
+        _set_presence_visible(me, request.sid, not bool(data.get("hidden")))
+    except Exception:
+        app.logger.exception("could not update presence of %s", me)
 
 
 @socketio.on("sync")
@@ -7725,6 +7846,9 @@ def on_sync(data=None):
 
 def kick_user(me):
     """Drop every open socket of this player (logout, ban, delete)."""
+    with _presence_lock:                 # a logged-out fallback tab must not keep them online
+        with _rt_lock:
+            _http_tabs.pop(me, None)
     with _rt_lock:
         sids = list(_user_sids.get(me, ()))
     for sid in sids:
@@ -7756,7 +7880,6 @@ def _tick_duels():
                     if members:
                         for me in set(members.values()):
                             touch(conn, d, me, min_interval=5)
-                            mark_user_seen(conn, me)
                         d = advance(conn, code)
                         finished = d["status"] == "finished"
                         for sid, me in members.items():
@@ -7808,7 +7931,6 @@ def _tick_doubles():
                     if members:
                         for me in set(members.values()):
                             doubles_touch(conn, d["id"], me, min_interval=5)
-                            mark_user_seen(conn, me)
                         d = doubles_advance(conn, code)
                         finished = d["status"] == "finished"
                         for sid, me in members.items():
@@ -7852,7 +7974,6 @@ def _tick_lobbies():
                     if payload is None:
                         gone.append(sid)
                     else:
-                        mark_user_seen(conn, me)
                         out.append((sid, payload))
                         if payload.get("status") in ("playing", "finished", "closed"):
                             terminal = True
@@ -7885,7 +8006,6 @@ def _tick_users(do_invites, do_unread):
         payload = count = None
         try:
             with db() as conn:
-                mark_user_seen(conn, me)
                 if do_invites:
                     payload = pending_invites_payload(conn, me, now)
                 if do_unread:
