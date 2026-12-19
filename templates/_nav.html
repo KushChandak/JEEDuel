@@ -33,15 +33,6 @@
 .menu-links a[aria-current="page"] .mi { color: var(--accent); }
 .menu-links .nav-badge { margin-left: auto; }   /* the unread count sits at the right end */
 
-/* waiting duel invite: a small red dot on the brand logo next to the favicon dot + blinking title (see invites.js) */
-.topbar .brand { position: relative; }
-.topbar .brand.has-alert::after {
-  content: ""; position: absolute; left: 9px; top: 0; width: 9px; height: 9px; border-radius: 50%;
-  background: #ff2d2d; box-shadow: 0 0 0 2px var(--bg); pointer-events: none;
-  animation: brand-dot 1s ease-in-out infinite;
-}
-@keyframes brand-dot { 50% { transform: scale(1.35); } }
-
 /* top bar, right side: greeting + the player's picture and name, then their best Elo tier.
    Self-contained (does not need the newest game.css), so it looks right on every page. */
 .topbar .av {
@@ -404,6 +395,7 @@ html { -webkit-text-size-adjust: 100%; }
 
 <script src="{{ url_for('static', filename='js/socket.io.min.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/presence.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/alerts.js') }}?v=1" defer></script>
 {# duel invite popups: the script reads these two values; the nav is not on the duel or lobby pages #}
 <div id="duelInviteConfig" hidden data-poll="{{ url_for('invites_poll') }}" data-csrf="{{ csrf_token() }}"></div>
 <script src="{{ url_for('static', filename='js/invites.js') }}" defer></script>

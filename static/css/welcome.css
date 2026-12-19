@@ -1,0 +1,26 @@
+/* JEE Duels: the "Welcome" dialog a new player sees once, right after signing up. */
+.wl-backdrop { position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center;
+  padding: 16px; background: rgba(5, 8, 14, 0.72); }
+.wl-backdrop[hidden] { display: none; }
+.wl-card { width: min(520px, 100%); max-height: 92vh; overflow-y: auto; padding: 28px 26px 22px; border-radius: 18px;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border-strong, var(--border));
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.5); text-align: left; }
+.wl-dots { display: flex; gap: 8px; margin-bottom: 18px; }
+.wl-dots i { flex: 1; height: 5px; border-radius: 3px; background: var(--border); transition: background .2s; }
+.wl-dots i.on { background: var(--accent); }
+.wl-card h2 { margin: 0 0 8px; font: 700 28px/1.2 var(--font-display, var(--font-body)); }
+.wl-card p { margin: 0 0 18px; color: var(--muted); font-size: 17px; line-height: 1.5; }
+.wl-step[hidden] { display: none; }
+.wl-choices { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 20px; }
+.wl-choice { flex: 1 1 120px; min-height: 48px; padding: 0 16px; border-radius: 12px; cursor: pointer;
+  background: transparent; color: var(--text); border: 1.5px solid var(--border-strong, var(--border)); font: 600 16px var(--font-body); }
+.wl-choice:hover { border-color: var(--muted); }
+.wl-choice[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.wl-choice:focus-visible, .wl-skip:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+.wl-link { display: flex; gap: 8px; margin-bottom: 8px; }
+.wl-link input { flex: 1; min-width: 0; padding: 10px 12px; border-radius: 10px; background: var(--bg); color: var(--muted);
+  border: 1px solid var(--border); font: 500 15px var(--font-body); }
+.wl-note { min-height: 22px; margin: 0 0 14px; color: var(--good); font-size: 15px; }
+.wl-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 6px; }
+.wl-skip { background: none; border: 0; color: var(--muted); font: 500 15px var(--font-body); cursor: pointer; padding: 8px 4px; }
+.wl-skip:hover { color: var(--text); }

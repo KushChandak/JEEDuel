@@ -13,9 +13,59 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/practice_modes.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile-fix.css') }}?v=1">
     <script src="{{ url_for('static', filename='js/grid-bg.js') }}" defer></script>
+    {% if welcome %}<link rel="stylesheet" href="{{ url_for('static', filename='css/welcome.css') }}">{% endif %}
 </head>
   <body>
     {% include "_nav.html" %}
+    {% if welcome %}
+    <div class="wl-backdrop" id="welcome" role="dialog" aria-modal="true" aria-labelledby="wlTitle0">
+      <div class="wl-card">
+        <div class="wl-dots" aria-hidden="true"><i class="on"></i><i></i><i></i><i></i></div>
+
+        <section class="wl-step">
+          <h2 id="wlTitle0">Welcome to JEE Duels, {{ username }}!</h2>
+          <p>Race other aspirants on real JEE questions, climb the leagues and build a streak. Let's set things up in a few quick taps.</p>
+        </section>
+
+        <section class="wl-step" hidden>
+          <h2>How long will you play each day?</h2>
+          <p>Just so we know your pace. You can always play more or less.</p>
+          <div class="wl-choices">
+            <button type="button" class="wl-choice" aria-pressed="false">10 min</button>
+            <button type="button" class="wl-choice" aria-pressed="false">20 min</button>
+            <button type="button" class="wl-choice" aria-pressed="false">30 min</button>
+            <button type="button" class="wl-choice" aria-pressed="false">1 hour+</button>
+          </div>
+        </section>
+
+        <section class="wl-step" hidden>
+          <h2>What's your level?</h2>
+          <p>Be honest, or be bold. Every duel is matched fairly either way.</p>
+          <div class="wl-choices">
+            <button type="button" class="wl-choice" aria-pressed="false">Beginner</button>
+            <button type="button" class="wl-choice" aria-pressed="false">Intermediate</button>
+            <button type="button" class="wl-choice" aria-pressed="false">Advanced</button>
+          </div>
+        </section>
+
+        <section class="wl-step" hidden>
+          <h2>Invite a friend</h2>
+          <p>Duels are better with someone to beat. Send your link{% if invite and not invite.capped %} and you both get +{{ invite.reward }} XP when they join{% endif %}.</p>
+          <div class="wl-link">
+            <input type="text" id="wlLink" value="{{ invite.link }}" readonly aria-label="Your invite link">
+            <button type="button" class="btn" id="wlCopy">Copy</button>
+          </div>
+          <p class="wl-note" id="wlNote" role="status" aria-live="polite"></p>
+        </section>
+
+        <div class="wl-actions">
+          <button type="button" class="wl-skip" id="wlSkip">Skip</button>
+          <button type="button" class="btn" id="wlNext">Let's set you up</button>
+        </div>
+      </div>
+    </div>
+    <script src="{{ url_for('static', filename='js/welcome.js') }}" defer></script>
+    {% endif %}
     
     <div id="homeContent"><h1>Ready to fight?</h1>
     <p class="subtitle" id="homeXp">{{ xp }} XP{% if rank %} &middot; rank #{{ rank }}{% endif %}</p>

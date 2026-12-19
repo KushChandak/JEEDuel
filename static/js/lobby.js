@@ -3,10 +3,10 @@
 const statusText = document.getElementById("statusText");
 
 const socket = io({ withCredentials: true });
-if (window.bindPresence) window.bindPresence(socket);
+document.addEventListener("visibilitychange", function () { if (socket.connected) socket.emit("visibility", { visible: !document.hidden }); });
 
 socket.on("connect", () => {
-  socket.emit("join_lobby", { code: CODE });
+  socket.emit("join_lobby", { code: CODE, visible: !document.hidden });
 });
 
 socket.on("lobby", (data) => {

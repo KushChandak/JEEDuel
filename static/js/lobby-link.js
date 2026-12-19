@@ -8,8 +8,8 @@
   var copyBtn = document.getElementById("glCopy");
 
   var socket = io({ withCredentials: true });
-  if (window.bindPresence) window.bindPresence(socket);
-  socket.on("connect", function () { socket.emit("join_lobby", { code: CODE }); });
+  document.addEventListener("visibilitychange", function () { if (socket.connected) socket.emit("visibility", { visible: !document.hidden }); });
+  socket.on("connect", function () { socket.emit("join_lobby", { code: CODE, visible: !document.hidden }); });
   socket.on("lobby", function (data) {
     if (!data) return;
     if (data.status === "playing") { statusText.textContent = "Your friend joined!"; window.location.replace("/duel/" + CODE); }

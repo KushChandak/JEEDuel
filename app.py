@@ -253,14 +253,19 @@ DAILY_XP = 58                   # XP for answering today's question correctly
 DAILY_NO_REPEAT_DAYS = 365      # a question is not picked again within this many days
 IST = timezone(timedelta(hours=5, minutes=30))   # India has no daylight saving: a fixed offset is enough
 
-# Presence ("Online" / "Offline" on profiles and the leaderboard). A player is online only
-# while their tab is VISIBLE and still heartbeating: the time is written by the 30-second
-# ping from a visible tab (presence.js), never by normal requests or the realtime ticker.
-# A tab that hides (or closes) clears last_seen at once when it was their last visible tab,
-# so a background tab that keeps polling still counts as offline. ONLINE_SECONDS is the
-# safety net for a visible tab whose pings stopped (frozen browser, lost network).
+# Presence ("Online" / "Offline" on profiles and the leaderboard). A player is online if the
+# site has heard from them in the last ONLINE_SECONDS. The time is saved at most every
+# PRESENCE_WRITE_SECONDS, so the duel pages that poll every second don't write to the
+# database every second. The pages ping every 30 seconds while the tab is visible.
+#
+# "Online" means: the player has a tab that is VISIBLE right now. A tab in the background (or a
+# phone with the screen off) does not count, even though its socket stays connected and its
+# scripts keep running. presence.js tells the server when a tab becomes visible or hidden, and only
+# visible tabs refresh last_seen. When the last visible tab is hidden or closed the player goes
+# offline after PRESENCE_GRACE_SECONDS (a short grace so switching tabs back and forth is not a flicker).
 ONLINE_SECONDS = 90
 PRESENCE_WRITE_SECONDS = 30
+PRESENCE_GRACE_SECONDS = 10
 
 # Duel invites (the "X is inviting you to a duel" popup). An invite is a row in duel_invites
 # PLUS a private lobby (lobbies.invited = the invited player). Nothing runs in the background:
@@ -424,6 +429,16 @@ def add_guest_schema(conn):
 
 
 @app.before_request
+def is_page_navigation():
+    """True for a GET where the browser is loading a page (not fetch/XHR polling)."""
+    if request.method != "GET":
+        return False
+    mode = request.headers.get("Sec-Fetch-Mode")
+    if mode is not None:
+        return mode == "navigate"
+    return "text/html" in request.headers.get("Accept", "") and not request.is_json
+
+
 def check_account():
     """A banned or deleted account is logged out on its very next request. Also
     remembers (for this request only) whether the user is an admin and which theme they use."""
@@ -433,14 +448,21 @@ def check_account():
     me = session.get("username")
     if not me or request.endpoint == "static":
         return
+    now = time.time()
     with db() as conn:
-        query = "SELECT banned, is_admin, is_guest, theme FROM users WHERE username = ?"
+        query = "SELECT banned, is_admin, is_guest, last_seen, theme FROM users WHERE username = ?"
         try:
             row = conn.execute(query, (me,)).fetchone()
         except sqlite3.OperationalError:          # users.theme / users.is_guest is missing (a fresh init_db.py ran): add it once
             add_theme_column(conn)
             add_guest_schema(conn)
             row = conn.execute(query, (me,)).fetchone()
+        # Only a real page load (the browser navigating to a page) proves the player is looking at
+        # the site. Background requests (fetch polling from a hidden tab) must not count, so they
+        # no longer refresh last_seen. The visible-tab heartbeat (presence.js) does that.
+        if (row is not None and not row["banned"] and is_page_navigation()
+                and (row["last_seen"] is None or now - row["last_seen"] >= PRESENCE_WRITE_SECONDS)):
+            conn.execute("UPDATE users SET last_seen = ? WHERE username = ?", (now, me))
     if row is None or row["banned"]:
         session.clear()
         return
@@ -1144,6 +1166,7 @@ def finish_signup(username, grade):
     session.pop("google_pending", None)
     session["username"] = username
     session["grade"] = grade
+    session["welcome"] = True        # the home page shows the "Welcome" dialog once, then forgets this
     ref = session.pop("ref", None)
     if ref:
         try:                        # the bonus must never break a signup
@@ -1260,32 +1283,10 @@ def validatelogin():
 @app.route("/api/ping", methods=["POST"])
 @login_required
 def ping():
-    """Heartbeat from presence.js when the socket is unavailable. Each fallback tab sends its own
-    id; {"hidden": true} removes that tab and the player goes offline only when no visible tab
-    (socket or fallback) is left. A visible beat marks the player online at once."""
-    me = session["username"]
-    data = request.get_json(silent=True) or {}
-    hidden = bool(data.get("hidden"))
-    tab = data.get("tab")
-    tab = tab[:80] if isinstance(tab, str) and tab else "default"
-    now = time.time()
-    with _presence_lock:
-        with _rt_lock:
-            _prune_http_tabs(me, now)
-            tabs = _http_tabs.setdefault(me, {})
-            if hidden:
-                tabs.pop(tab, None)
-            else:
-                tabs[tab] = now
-            if not tabs:
-                _http_tabs.pop(me, None)
-            any_visible = bool(_visible_sids.get(me)) or bool(_http_tabs.get(me))
-        with db() as conn:
-            if hidden:
-                if not any_visible:
-                    conn.execute("UPDATE users SET last_seen = NULL WHERE username = ?", (me,))
-            else:
-                conn.execute("UPDATE users SET last_seen = ? WHERE username = ?", (now, me))
+    """Heartbeat from presence.js (the no-socket fallback). It is only sent while the tab is
+    visible, so it is the one HTTP request that counts as "online"."""
+    with db() as conn:
+        mark_user_seen(conn, session["username"])
     return ("", 204)
 
 
@@ -1314,8 +1315,11 @@ def home():
             "SELECT 1 FROM daily_attempts WHERE day = ? AND username = ?",
             (today_ist(), session["username"])).fetchone() is not None
         goal = goal_info(conn, session["username"])
+        welcome = bool(session.pop("welcome", None))
+        invite = invite_info(conn, session["username"]) if welcome else None
     return render_template("home.html", username=session["username"], xp=xp, rank=rank,
-                           daily_xp=DAILY_XP, daily_done=daily_done, goal=goal)
+                           daily_xp=DAILY_XP, daily_done=daily_done, goal=goal,
+                           welcome=welcome, invite=invite)
 
 
 @app.route("/duel/random")
@@ -4722,6 +4726,7 @@ def follow(username):
     if username == me:
         flash("You can't follow yourself.")
         return back_to("profile")
+    new_follow = False
     with db() as conn:
         visible_user(conn, username)                   # missing or banned: 404
         if not is_following(conn, me, username):
@@ -4733,6 +4738,13 @@ def follow(username):
                 (me, username, me, FOLLOW_LIMIT))
             if cur.rowcount == 0:
                 flash(f"You can follow up to {FOLLOW_LIMIT} players. Unfollow someone first.")
+            else:
+                new_follow = True
+    if new_follow:       # tell the other player right away (dot + flashing title if their tab is in the background)
+        try:
+            socketio.emit("alert", {"kind": "friend", "from": me}, to="user-" + username)
+        except Exception:
+            app.logger.exception("friend alert failed")
     return back_to("public_profile", username=username)
 
 
@@ -7349,9 +7361,6 @@ def feed_mark_seen():
 # touch()/host_seen is the heartbeat that stops a player from forfeiting.
 _rt_lock = threading.RLock()
 _user_sids = {}          # username -> set of socket ids (one per open page)
-_visible_sids = {}       # username -> set of socket ids whose tab is VISIBLE (presence)
-_presence_lock = threading.RLock()   # serialises a presence change: _visible_sids/_http_tabs + last_seen
-_http_tabs = {}          # username -> {tab id: last beat} for tabs using the /api/ping fallback
 _duel_rooms = {}         # code -> {sid: username}
 _lobby_rooms = {}        # code -> {sid: username}
 _duel_hidden = {}        # (code, username) -> set of sids whose tab is hidden
@@ -7362,6 +7371,7 @@ _dbl_keys = {}           # (code, sid) -> fingerprint of the last doubles state 
 _dbl_hidden = {}         # (doubles code, username) -> set of sids whose tab is hidden
 _invite_keys = {}        # username -> fingerprint of the pending invites last sent
 _unread_last = {}        # username -> last unread count sent
+_user_visible = {}       # username -> set of socket ids whose tab is VISIBLE right now (presence)
 _rt_started = False
 
 
@@ -7398,22 +7408,61 @@ def _invites_fingerprint(payload):
                 for i in (payload or {}).get("invites", [])])
 
 
-def mark_user_seen(conn, me, now=None, force=False):
-    """Writes the presence timestamp (last_seen). Called ONLY for visible-tab signals
-    (socket "presence"/"ping", the /api/ping fallback) - never from the ticker or normal
-    requests, so a hidden tab that keeps polling cannot keep the player "Online"."""
+def mark_user_seen(conn, me, now=None):
+    """Presence ("Online" on profiles) for socket activity. Writes at most every
+    PRESENCE_WRITE_SECONDS, like check_account() does for normal requests."""
     now = time.time() if now is None else now
-    if force:
-        conn.execute("UPDATE users SET last_seen = ? WHERE username = ?", (now, me))
-    else:
-        conn.execute("UPDATE users SET last_seen = ? WHERE username = ? "
-                     "AND (last_seen IS NULL OR last_seen <= ?)",
-                     (now, me, now - PRESENCE_WRITE_SECONDS))
+    conn.execute("UPDATE users SET last_seen = ? WHERE username = ? "
+                 "AND (last_seen IS NULL OR last_seen <= ?)",
+                 (now, me, now - PRESENCE_WRITE_SECONDS))
+
+
+def user_has_visible_tab(me):
+    with _rt_lock:
+        return bool(_user_visible.get(me))
+
+
+def mark_user_seen_if_visible(conn, me):
+    """The realtime loops use this: a player whose tabs are all hidden is not refreshed."""
+    if user_has_visible_tab(me):
+        mark_user_seen(conn, me)
+
+
+def _force_seen(conn, me):
+    conn.execute("UPDATE users SET last_seen = ? WHERE username = ?", (time.time(), me))
+
+
+def _expire_soon(conn, me):
+    """The player has no visible tab left: let them show as offline in PRESENCE_GRACE_SECONDS."""
+    soon = time.time() - ONLINE_SECONDS + PRESENCE_GRACE_SECONDS
+    conn.execute("UPDATE users SET last_seen = ? WHERE username = ? AND last_seen > ?", (soon, me, soon))
+
+
+def _report_visibility(me, sid, visible):
+    """A tab says it became visible / hidden (or is still visible: the periodic ping)."""
+    with _rt_lock:
+        sids = _user_visible.setdefault(me, set())
+        if visible:
+            sids.add(sid)
+        else:
+            sids.discard(sid)
+        now_visible = bool(sids)
+        if not sids:
+            _user_visible.pop(me, None)
+    try:
+        with db() as conn:
+            if visible:
+                mark_user_seen(conn, me)
+            elif not now_visible:
+                _expire_soon(conn, me)
+    except Exception:
+        app.logger.exception("could not update presence for %s", me)
 
 
 def _socket_me():
     """The logged-in player for a socket event, or None. before_request (check_account) does
-    not run for Socket.IO events, so the banned/deleted check has to happen here too."""
+    not run for Socket.IO events, so the banned/deleted check has to happen here too.
+    This does NOT mark the player online: only a visible tab does (see _report_visibility)."""
     me = session.get("username")
     if not me:
         return None
@@ -7422,70 +7471,6 @@ def _socket_me():
         if row is None or row["banned"]:
             return None
     return me
-
-
-def _prune_http_tabs(me, now):
-    """Drop fallback-tab beats older than ONLINE_SECONDS (a closed tab that never sent its
-    last beat). Needs _presence_lock."""
-    tabs = _http_tabs.get(me)
-    if not tabs:
-        return
-    for tab in [t for t, ts in tabs.items() if now - ts >= ONLINE_SECONDS]:
-        tabs.pop(tab, None)
-    if not tabs:
-        _http_tabs.pop(me, None)
-
-
-def _set_presence_visible(me, sid, visible):
-    """Record whether one socket's tab (sid) is visible and update users.last_seen:
-    a visible tab marks the player Online at once; hiding the LAST visible tab clears it,
-    so a hidden tab that keeps polling the server is Offline. Other visible tabs (socket
-    or /api/ping fallback) keep the player Online. Raises if the DB is unavailable (callers
-    catch and log)."""
-    # _presence_lock spans the state change AND the last_seen write, so a hide on one tab
-    # cannot land after a show on another tab and leave a visible player Offline.
-    with _presence_lock:
-        now = time.time()
-        with _rt_lock:
-            sids = _visible_sids.setdefault(me, set())
-            if visible:
-                sids.add(sid)
-            else:
-                sids.discard(sid)
-            if not sids:
-                _visible_sids.pop(me, None)
-            _prune_http_tabs(me, now)
-            any_visible = bool(sids) or bool(_http_tabs.get(me))
-        with db() as conn:
-            row = conn.execute("SELECT banned FROM users WHERE username = ?", (me,)).fetchone()
-            if row is None or row["banned"]:
-                return
-            if visible:
-                mark_user_seen(conn, me, force=True)
-            elif not any_visible:
-                conn.execute("UPDATE users SET last_seen = NULL WHERE username = ?", (me,))
-
-
-def _forget_visible_sid(sid, me):
-    """A socket closed: if it was the last visible tab, the player is offline at once."""
-    with _presence_lock:
-        now = time.time()
-        with _rt_lock:
-            sids = _visible_sids.get(me)
-            if not sids or sid not in sids:
-                return
-            sids.discard(sid)
-            if not sids:
-                _visible_sids.pop(me, None)
-            _prune_http_tabs(me, now)
-            any_visible = bool(sids) or bool(_http_tabs.get(me))
-        if any_visible:
-            return
-        try:
-            with db() as conn:
-                conn.execute("UPDATE users SET last_seen = NULL WHERE username = ?", (me,))
-        except Exception:
-            app.logger.exception("could not clear presence of %s", me)
 
 
 def _current_or_logout():
@@ -7629,8 +7614,15 @@ def on_connect(*args):
 def on_disconnect(*args):
     sid = request.sid
     user = duel_hit = lobby_hit = dbl_hit = None
+    gone_offline = None                              # set when this was the player's last visible tab
     duel_still_here = dbl_still_here = False        # does this player still have another socket open in the same duel / doubles match?
     with _rt_lock:
+        for name, vis in list(_user_visible.items()):     # a closed tab is not a visible tab
+            if sid in vis:
+                vis.discard(sid)
+                if not vis:
+                    _user_visible.pop(name, None)
+                    gone_offline = name
         for name, sids in list(_user_sids.items()):
             if sid in sids:
                 sids.discard(sid)
@@ -7677,10 +7669,14 @@ def on_disconnect(*args):
         _apply_away(*duel_hit)
     if dbl_hit and dbl_still_here:                    # doubles: same rule (the flag stays when their last tab closes)
         _apply_doubles_away(*dbl_hit)
-    if user:
-        _forget_visible_sid(sid, user)
     if lobby_hit:
         socketio.start_background_task(_cancel_abandoned_invite_lobby, *lobby_hit)
+    if gone_offline:
+        try:
+            with db() as conn:
+                _expire_soon(conn, gone_offline)
+        except Exception:
+            app.logger.exception("could not update presence for %s", gone_offline)
 
 
 @socketio.on("join_duel")
@@ -7712,6 +7708,7 @@ def on_join_duel(data):
         _duel_keys[(code, request.sid)] = _state_fingerprint(state)
     emit("state", state)
     _apply_away(code, me)
+    _report_visibility(me, request.sid, not away)      # presence: a hidden duel tab is not "online"
 
 
 @socketio.on("join_doubles")
@@ -7765,6 +7762,7 @@ def on_join_lobby(data):
         _lobby_rooms.setdefault(code, {})[request.sid] = me
         _lobby_keys[(code, request.sid)] = _lobby_fingerprint(payload)
     emit("lobby", payload)
+    _report_visibility(me, request.sid, bool(data.get("visible", True)))
 
 
 @socketio.on("away")
@@ -7783,6 +7781,7 @@ def on_away(data):
         else:
             hidden.discard(request.sid)
     _apply_away(code, me)
+    _report_visibility(me, request.sid, not bool(data.get("away")))
 
 
 @socketio.on("doubles_away")
@@ -7802,39 +7801,27 @@ def on_doubles_away(data):
         else:
             hidden.discard(request.sid)
     _apply_doubles_away(code, me)
+    _report_visibility(me, request.sid, not bool(data.get("away")))
 
 
 @socketio.on("ping")
 def on_ping(data=None):
-    """Presence heartbeat from a VISIBLE tab (presence.js / the standalone pages' bindPresence).
-    Marks the player seen only if this socket's tab currently reports itself visible."""
-    me = _current_or_logout()
+    """Presence heartbeat from presence.js. Counts only if this tab says it is visible."""
+    me = _socket_me()
     if me is None:
         return
-    with _rt_lock:
-        visible = request.sid in _visible_sids.get(me, ())
-    if not visible:
-        return
-    try:
-        with db() as conn:
-            mark_user_seen(conn, me)
-    except Exception:
-        app.logger.exception("could not update presence of %s", me)
+    visible = bool(data.get("visible")) if isinstance(data, dict) else False
+    _report_visibility(me, request.sid, visible)
 
 
-@socketio.on("presence")
-def on_presence(data=None):
-    """Tab visibility report (presence.js): {hidden: true} when the tab goes to the background,
-    {hidden: false} when it comes back. Also sent right after connect so a tab opened in the
-    background starts Offline."""
-    me = _current_or_logout()
+@socketio.on("visibility")
+def on_visibility(data=None):
+    """presence.js: this tab became visible or hidden (also sent once after every connect)."""
+    me = _socket_me()
     if me is None:
         return
-    data = data if isinstance(data, dict) else {}
-    try:
-        _set_presence_visible(me, request.sid, not bool(data.get("hidden")))
-    except Exception:
-        app.logger.exception("could not update presence of %s", me)
+    visible = bool(data.get("visible")) if isinstance(data, dict) else False
+    _report_visibility(me, request.sid, visible)
 
 
 @socketio.on("sync")
@@ -7846,9 +7833,6 @@ def on_sync(data=None):
 
 def kick_user(me):
     """Drop every open socket of this player (logout, ban, delete)."""
-    with _presence_lock:                 # a logged-out fallback tab must not keep them online
-        with _rt_lock:
-            _http_tabs.pop(me, None)
     with _rt_lock:
         sids = list(_user_sids.get(me, ()))
     for sid in sids:
@@ -7880,6 +7864,7 @@ def _tick_duels():
                     if members:
                         for me in set(members.values()):
                             touch(conn, d, me, min_interval=5)
+                            mark_user_seen_if_visible(conn, me)
                         d = advance(conn, code)
                         finished = d["status"] == "finished"
                         for sid, me in members.items():
@@ -7931,6 +7916,7 @@ def _tick_doubles():
                     if members:
                         for me in set(members.values()):
                             doubles_touch(conn, d["id"], me, min_interval=5)
+                            mark_user_seen_if_visible(conn, me)
                         d = doubles_advance(conn, code)
                         finished = d["status"] == "finished"
                         for sid, me in members.items():
@@ -7974,6 +7960,7 @@ def _tick_lobbies():
                     if payload is None:
                         gone.append(sid)
                     else:
+                        mark_user_seen_if_visible(conn, me)
                         out.append((sid, payload))
                         if payload.get("status") in ("playing", "finished", "closed"):
                             terminal = True
@@ -8006,6 +7993,7 @@ def _tick_users(do_invites, do_unread):
         payload = count = None
         try:
             with db() as conn:
+                mark_user_seen_if_visible(conn, me)
                 if do_invites:
                     payload = pending_invites_payload(conn, me, now)
                 if do_unread:

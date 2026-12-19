@@ -79,8 +79,8 @@
   }
 
   var socket = io({ withCredentials: true });
-  if (window.bindPresence) window.bindPresence(socket);
-  socket.on("connect", function () { socket.emit("join_lobby", { code: CODE }); });
+  document.addEventListener("visibilitychange", function () { if (socket.connected) socket.emit("visibility", { visible: !document.hidden }); });
+  socket.on("connect", function () { socket.emit("join_lobby", { code: CODE, visible: !document.hidden }); });
   socket.on("lobby", handle);
   socket.on("lobby_closed", function () { close("cancelled"); });
   socket.on("force_logout", function () { window.location.href = "/login"; });
