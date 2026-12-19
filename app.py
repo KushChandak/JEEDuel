@@ -428,7 +428,6 @@ def add_guest_schema(conn):
     conn.execute(GUEST_USAGE_SQL)
 
 
-@app.before_request
 def is_page_navigation():
     """True for a GET where the browser is loading a page (not fetch/XHR polling)."""
     if request.method != "GET":
@@ -439,6 +438,7 @@ def is_page_navigation():
     return "text/html" in request.headers.get("Accept", "") and not request.is_json
 
 
+@app.before_request
 def check_account():
     """A banned or deleted account is logged out on its very next request. Also
     remembers (for this request only) whether the user is an admin and which theme they use."""
