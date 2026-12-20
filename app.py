@@ -1270,6 +1270,23 @@ def sitemap_xml():
     return Response(xml, mimetype="application/xml")
 
 
+# robots.txt: tells Google which parts of the site it should not bother crawling (everything behind login, which a
+# crawler cannot open anyway) and where the sitemap is. /static/ stays open because Google needs the CSS and JS to
+# render the pages. /admin is left out on purpose: listing it here would only advertise the path, and it is
+# already protected by the admin check.
+ROBOTS_DISALLOW = ("/api/", "/home", "/duel", "/doubles", "/lobby", "/result", "/profile", "/practice", "/notebook",
+                   "/leaderboard", "/league", "/community", "/skill-tree", "/rules", "/avatar", "/follow",
+                   "/unfollow", "/challenge", "/find", "/create", "/join", "/c/", "/auth/", "/register",
+                   "/validatelogin", "/logout", "/waitlist/", "/signup/complete")
+
+
+@app.route("/robots.txt")
+def robots_txt():
+    lines = ["User-agent: *"] + ["Disallow: " + path for path in ROBOTS_DISALLOW]
+    lines += ["Allow: /", "", "Sitemap: " + SITEMAP_BASE_URL + "/sitemap.xml", ""]
+    return Response("\n".join(lines), mimetype="text/plain")
+
+
 @app.route("/login")
 def login():
     return render_template("login.html")
