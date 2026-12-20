@@ -2,6 +2,13 @@
 // The server picks the question, decides if the answer is right and pays the XP.
 // This file only draws the shade, shows the question, and sends the player's answer.
 (function () {
+  function setAdvBadge(img, on) {   // JEE Advanced: small ADV badge in the corner of the question board
+    var board = img && img.closest(".board");
+    if (!board) return;
+    var b = board.querySelector(":scope > .adv-badge");
+    if (on && !b) { b = document.createElement("span"); b.className = "adv-badge"; b.textContent = "ADV"; b.title = "JEE Advanced question"; board.appendChild(b); }
+    else if (!on && b) b.remove();
+  }
   var shade = document.getElementById("dailyShade");
   if (!shade) return;
 
@@ -212,6 +219,7 @@
       img.dataset.src = state.image;
       img.src = state.image;
     }
+    setAdvBadge(img, state.level === "advanced");
 
     var answered = !!state.answered;
     buttons.forEach(function (b) {

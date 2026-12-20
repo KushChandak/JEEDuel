@@ -1,0 +1,18 @@
+{# Review colouring for one question: your answer is green when right, red when wrong, and the correct answer is
+   always green. Needs the "marks" dict that app.py's review_marks() builds.
+   Single / multiple: the four options A-D (your pick has an outline). Numerical: two boxes, yours and the key. #}
+{% macro review_opts(atype, m) %}
+{% if atype == 'numerical' %}
+<div class="rv-num" role="group" aria-label="Your answer and the correct answer">
+  <div class="rv-numbox {{ ('correct' if m.ok else 'wrong') if m.answered else 'none' }}"><small>Your answer</small><b>{{ m.mine_text if m.answered else '-' }}</b></div>
+  <div class="rv-numbox correct"><small>Correct answer</small><b>{{ m.correct_text }}</b></div>
+</div>
+{% else %}
+<div class="options rv-options" role="group" aria-label="Your answer and the correct answer">
+  {% for c in ['a', 'b', 'c', 'd'] %}
+  {% set right = c in m.correct_letters %}{% set mine = c in m.mine %}
+  <div class="opt rv-opt{{ ' correct' if right }}{{ ' wrong' if mine and not right }}{{ ' yours' if mine }}">{{ c|upper }}</div>
+  {% endfor %}
+</div>
+{% endif %}
+{% endmacro %}

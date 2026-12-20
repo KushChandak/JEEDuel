@@ -1,3 +1,12 @@
+// JEE Advanced: a small ADV badge in the corner of the question board.
+function setAdvBadge(img, on) {
+  const board = img && img.closest(".board");
+  if (!board) return;
+  let b = board.querySelector(":scope > .adv-badge");
+  if (on && !b) { b = document.createElement("span"); b.className = "adv-badge"; b.textContent = "ADV"; b.title = "JEE Advanced question"; board.appendChild(b); }
+  else if (!on && b) b.remove();
+}
+
 // Solo practice: setup -> exam -> result, all drawn on one page.
 // The SERVER owns the clock and the correct answers. This page only shows the time
 // left that the server reports, saves each answer as it is picked, and shows the
@@ -281,10 +290,20 @@ const nextBtn = $("nextBtn");
 const clearBtn = $("clearBtn");
 const finishDialog = $("finishDialog");
 
+// JEE Advanced: "multiple correct" ticks options, "numerical" uses a keypad (see adv-answer.js)
+const optionsEl = document.querySelector("#examScreen .options");
+const advHint = document.createElement("p");
+advHint.className = "adv-hint"; advHint.hidden = true;
+optionsEl.parentNode.insertBefore(advHint, optionsEl);
+const numPad = window.AdvAnswer ? window.AdvAnswer.keypad(optionsEl, { onChange: onNumChange }) : null;
+const typeOf = (position) => (run && run.questions[position - 1] && run.questions[position - 1].answer_type) || "single";
+
 let run = null;              // what /api/practice/current sent
 let total = 0;               // number of questions in this run
 let cur = 1;                 // question position on screen (1 to total)
-let choices = {};            // position -> "a".."d" (only answered ones)
+let choices = {};            // position -> "b" / "acd" / "-1.5" (only answered ones)
+let numText = {};            // position -> what is typed on the keypad (numerical questions)
+let numTimer = null;         // a typed number is saved a moment after the last key
 let pendingSpent = {};       // position -> seconds on screen not yet reported to the server
 let shownAt = null;          // performance.now() when the current question appeared
 let saveChain = Promise.resolve();   // saves go to the server one at a time, in order
@@ -302,11 +321,15 @@ function startExam(state) {
   total = state.questions.length;
   finishing = false;
   choices = {};
+  numText = {};
   pendingSpent = {};
   announced = {};
   openedSent = new Set();
   saveChain = Promise.resolve();
-  state.questions.forEach((q) => { if (q.choice) choices[q.position] = q.choice; });
+  state.questions.forEach((q) => {
+    if (q.choice) choices[q.position] = q.choice;
+    if (q.choice && q.answer_type === "numerical") numText[q.position] = q.choice;
+  });
 
   // carry on where you were (this tab), else at the first unanswered question
   let start = 0;
@@ -337,24 +360,44 @@ function startExam(state) {
   tick();
 }
 
+// Bookmark (saves the question to the notebook, every question type). Remember what the player did on the last question.
+const examBM = $("examBookmark");
+let bmQid = null;
+function renderBookmark(q) {
+  if (!examBM || !window.Notebook) return;
+  if (bmQid !== null) {
+    const prev = run.questions.find((x) => x.question_id === bmQid);
+    if (prev) prev.bookmarked = examBM.dataset.saved === "1";
+  }
+  bmQid = q.question_id;
+  window.Notebook.set(examBM, q.question_id, q.bookmarked, "solo");
+}
+
 function renderQuestion() {
   const q = run.questions[cur - 1];
+  renderBookmark(q);
   if (examImg.dataset.src !== q.image) {
     examImg.dataset.src = q.image;
     examImg.src = q.image;
   }
+  setAdvBadge(examImg, q.level === "advanced");
   examImg.alt = "Question " + cur;
   $("examQ").textContent = "Question " + cur + " of " + total;
 
   const mine = choices[cur] || null;
+  const aType = typeOf(cur), isNum = aType === "numerical";
+  optionsEl.style.display = isNum ? "none" : "";
   optionButtons.forEach((b) => {
-    const on = b.dataset.choice === mine;
+    const on = window.AdvAnswer.has(mine, b.dataset.choice);
     b.classList.toggle("picked", on);
     b.setAttribute("aria-pressed", on ? "true" : "false");
   });
+  if (numPad) numPad.update({ show: isNum, value: numText[cur] || "", enabled: !finishing });
+  advHint.hidden = aType === "single";
+  advHint.textContent = window.AdvAnswer.hint(aType);
   prevBtn.disabled = cur <= 1;
   nextBtn.disabled = cur >= total;
-  clearBtn.disabled = !mine;
+  clearBtn.disabled = !mine && !numText[cur];
 
   const answered = Object.keys(choices).length;
   $("examAnswered").textContent = answered + " of " + total + " answered";
@@ -379,7 +422,8 @@ function flushTime() {                             // add the time on screen to 
 function go(position) {
   if (finishing || position < 1 || position > total || position === cur) return;
   flushTime();
-  if ((pendingSpent[cur] || 0) >= 1) queueSave(cur);   // report the time spent on the question we leave
+  if (numTimer) { clearTimeout(numTimer); numTimer = null; queueSave(cur); }       // a number still waiting to be saved
+  else if ((pendingSpent[cur] || 0) >= 1) queueSave(cur);   // report the time spent on the question we leave
   cur = position;
   try { sessionStorage.setItem(positionKey(), String(cur)); } catch (err) { /* ignore */ }
   renderQuestion();
@@ -387,9 +431,23 @@ function go(position) {
   shownAt = performance.now();
 }
 
+function onNumChange(text) {                          // a key on the numerical keypad
+  if (finishing || typeOf(cur) !== "numerical") return;
+  if (text === "") delete numText[cur]; else numText[cur] = text;
+  const v = window.AdvAnswer.cleanNumber(text);
+  if (v === null) delete choices[cur]; else choices[cur] = v;       // "-" or "" is not an answer yet
+  renderQuestion();
+  clearTimeout(numTimer);
+  const position = cur;
+  numTimer = setTimeout(() => { numTimer = null; queueSave(position); }, 600);
+}
+
 function pick(choice) {
-  if (finishing) return;
-  if (choices[cur] === choice) delete choices[cur];    // pressing the same option again clears it
+  if (finishing || typeOf(cur) === "numerical") return;
+  if (typeOf(cur) === "multiple") {                    // tick / untick: the answer is the exact set
+    const next = window.AdvAnswer.toggleLetter(choices[cur], choice);
+    if (next === null) delete choices[cur]; else choices[cur] = next;
+  } else if (choices[cur] === choice) delete choices[cur];    // pressing the same option again clears it
   else choices[cur] = choice;
   flushTime();
   renderQuestion();
@@ -397,8 +455,9 @@ function pick(choice) {
 }
 
 function clearAnswer() {
-  if (finishing || !choices[cur]) return;
+  if (finishing || (!choices[cur] && !numText[cur])) return;
   delete choices[cur];
+  delete numText[cur];
   flushTime();
   renderQuestion();
   queueSave(cur);
@@ -490,6 +549,7 @@ async function finishRun() {
   clearInterval(tickId);
   if (finishDialog.open) finishDialog.close();
   flushTime();
+  if (numTimer) { clearTimeout(numTimer); numTimer = null; }
   queueSave(cur);
   await saveChain;                                 // let the last answers reach the server first
 
@@ -518,12 +578,16 @@ $("finishNowBtn").addEventListener("click", finishRun);
 document.addEventListener("keydown", (e) => {
   if (screens.exam.hidden || finishing || finishDialog.open) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const tag = e.target && e.target.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || document.querySelector("dialog[open]")) return;   // typing a notebook note
   const k = e.key.toLowerCase();
-  if (k.length === 1 && "abcd".includes(k)) pick(k);
-  else if (k.length === 1 && "1234".includes(k)) pick("abcd"[Number(k) - 1]);
+  const isNum = typeOf(cur) === "numerical";         // on a numerical question the keypad (adv-answer.js) takes the keys
+  if (!isNum && k.length === 1 && "abcd".includes(k)) pick(k);
+  else if (!isNum && k.length === 1 && "1234".includes(k)) pick("abcd"[Number(k) - 1]);
   else if (k === "arrowright") go(cur + 1);
   else if (k === "arrowleft") go(cur - 1);
-  else if (k === "backspace" || k === "delete") clearAnswer();
+  else if (!isNum && (k === "backspace" || k === "delete")) clearAnswer();
+  else if (isNum && k === "delete") clearAnswer();
 });
 
 // Only count time while the tab is visible.
@@ -605,16 +669,41 @@ function buildReview(filter) {
     onclick: () => buildReview(key),
   })));
 
-  const letter = (c) => (c ? c.toUpperCase() : "-");
+  // your answer green when right / red when wrong, the correct answer always green
+  const reviewOpts = (q) => {
+    const m = q.marks || {};
+    if (q.answer_type === "numerical") {
+      const box = (cls, label, val) => h("div", { class: "rv-numbox " + cls }, h("small", { text: label }), h("b", { text: val }));
+      return h("div", { class: "rv-num" },
+        box(m.answered ? (m.ok ? "correct" : "wrong") : "none", "Your answer", m.answered ? m.mine_text : "-"),
+        box("correct", "Correct answer", m.correct_text || "-"));
+    }
+    return h("div", { class: "options rv-options" }, "abcd".split("").map((c) => {
+      const right = (m.correct_letters || "").includes(c), pick = (m.mine || "").includes(c);
+      return h("div", { class: "opt rv-opt" + (right ? " correct" : "") + (pick && !right ? " wrong" : "") + (pick ? " yours" : "") },
+        h("span", { text: c.toUpperCase() }),
+        pick ? h("span", { class: "rv-mine", text: "Your answer" }) : null);
+    }));
+  };
+  const bookmarkBtn = (q) => {
+    const b = h("button", { type: "button", class: "bookmark", "data-qid": String(q.question_id), "data-saved": q.bookmarked ? "1" : "0", "data-source": "solo" });
+    if (window.Notebook) window.Notebook.init(b);
+    return b;
+  };
+  const mine = (q) => q.your_text || (q.your_choice ? q.your_choice.toUpperCase() : "-");
+  const right = (q) => q.correct_text || (q.correct ? q.correct.toUpperCase() : "-");
   fill($("reviewList"), reviewRows.map((q) => h("div", { class: "row", hidden: filter !== "all" && q.status !== filter },
     h("div", { class: "rowhead" },
       h("strong", { text: "Question " + q.position }),
       h("span", { class: "chapter", text: prettyChapter(q.chapter) }),
-      h("span", { class: "tag " + q.status, text: q.status === "correct" ? "Correct" : q.status === "wrong" ? "Wrong" : q.status === "unopened" ? "Not opened" : "Skipped" })
+      window.AdvAnswer.label(q.answer_type) ? h("span", { class: "adv-tag", text: window.AdvAnswer.label(q.answer_type) }) : null,
+      h("span", { class: "tag " + q.status, text: q.status === "correct" ? "Correct" : q.status === "wrong" ? "Wrong" : q.status === "unopened" ? "Not opened" : "Skipped" }),
+      bookmarkBtn(q)
     ),
-    h("p", { text: "Your answer: " + letter(q.your_choice) + " \u00b7 Correct answer: " + letter(q.correct) +
-                   " \u00b7 Time on it: " + formatDuration(q.time_spent) }),
-    h("div", { class: "board" }, h("img", { src: q.image, alt: "Question " + q.position, loading: "lazy" }))
+    h("p", { text: "Time on it: " + formatDuration(q.time_spent) }),
+    h("div", { class: "board" }, h("img", { src: q.image, alt: "Question " + q.position, loading: "lazy" }),
+      q.level === "advanced" ? h("span", { class: "adv-badge", text: "ADV", title: "JEE Advanced question" }) : null),
+    reviewOpts(q)
   )));
 }
 
@@ -635,4 +724,4 @@ async function loadCurrent() {
   else showSetup();
 }
 
-loadCurrent();
+loadCurrent();

@@ -1,3 +1,4 @@
+{% from "_review_opts.html" import review_opts %}
 <!DOCTYPE html>
 <html lang="en" data-theme="{{ theme }}">
 <head>
@@ -276,7 +277,8 @@
               </div>
             </div>
             {% if r.image %}
-            <div class="board"><img src="{{ url_for('static', filename=r.image) }}" alt="{{ 'Skipped question' if r.skipped else 'Question ' ~ r.no }}" loading="lazy"></div>
+            <div class="board"><img src="{{ url_for('static', filename=r.image) }}" alt="{{ 'Skipped question' if r.skipped else 'Question ' ~ r.no }}" loading="lazy">{% if r.level == 'advanced' %}<span class="adv-badge" title="JEE Advanced question">ADV</span>{% endif %}</div>
+            {{ review_opts('single', r.marks) }}
             {% endif %}
           </article>
           {% endfor %}

@@ -4,6 +4,13 @@
    All text from the server is put in with textContent (never innerHTML). */
 (function () {
   "use strict";
+  function setAdvBadge(img, on) {   // JEE Advanced: small ADV badge in the corner of the question board
+    var board = img && img.closest(".board");
+    if (!board) return;
+    var b = board.querySelector(":scope > .adv-badge");
+    if (on && !b) { b = document.createElement("span"); b.className = "adv-badge"; b.textContent = "ADV"; b.title = "JEE Advanced question"; board.appendChild(b); }
+    else if (!on && b) b.remove();
+  }
   var $ = function (id) { return document.getElementById(id); };
   var SUBJECT_NAME = { physics: "Physics", chemistry: "Chemistry", math: "Math" };
   var NOTE_HINT = "Why did you miss it? What should you remember?";
@@ -137,6 +144,7 @@
     board.setAttribute("aria-label", "Open this question to practise it");
     var img = el("img", "nb-img"); img.src = e.image; img.alt = "Saved question"; img.loading = "lazy";
     board.appendChild(img);
+    if (e.level === "advanced") { var ab = el("span", "adv-badge"); ab.textContent = "ADV"; board.appendChild(ab); }
     function openIt() { location.hash = questionHash(bookId, e.id); }
     board.addEventListener("click", openIt);
     board.addEventListener("keydown", function (ev) {
@@ -191,7 +199,7 @@
   // Answering asks the server (POST /api/notebook/<id>/result): it marks right or wrong and tells us the
   // correct option. The question always STAYS in the notebook. (The server counts right answers in a row
   // and marks the entry "mastered" after a few, but this page lists all of them, so nothing disappears.)
-  var q = { index: -1, answered: false, busy: false, bookId: null };
+  var q = { index: -1, answered: false, busy: false, bookId: null, sel: "", num: "", pad: null };
   var OPTION_BTNS = [];
 
   function optionButtons() {
@@ -206,17 +214,32 @@
     f.hidden = !text;
   }
 
+  function typeOf(e) { return (e && e.answer_type) || "single"; }
+
+  // multiple correct: a Submit button after ticking; numerical: keypad + Submit; single: tap an option
+  function updateSubmit() {
+    var e = entries[q.index], t = typeOf(e), sb = $("qSubmit");
+    sb.hidden = t === "single";
+    var ready = t === "multiple" ? q.sel !== "" : t === "numerical" ? window.AdvAnswer.valid(q.num) : false;
+    sb.disabled = q.answered || q.busy || !!(e && e.locked) || !ready;
+  }
+
   function resetQuestion() {
-    q.answered = false; q.busy = false;
-    var e = entries[q.index];
+    q.answered = false; q.busy = false; q.sel = ""; q.num = "";
+    var e = entries[q.index], t = typeOf(e), isNum = t === "numerical";
+    $("qOptions").style.display = isNum ? "none" : "";
     optionButtons().forEach(function (b) {
       b.classList.remove("correct", "wrong");
       b.setAttribute("aria-pressed", "false");
       b.disabled = !!e.locked;
     });
+    if (q.pad) q.pad.update({ show: isNum, value: "", enabled: !e.locked });
+    $("qHint").textContent = window.AdvAnswer.hint(t);
+    $("qHint").hidden = t === "single";
     $("qRetry").hidden = true;
     $("qNote").hidden = true;                          // the note could give the answer away: shown after you answer
     setFeedback(e.locked ? "This question is in play right now, so its answer is hidden until you finish it." : "", "info");
+    updateSubmit();
   }
 
   function drawStreak(e) {
@@ -234,6 +257,7 @@
     $("qTitle").textContent = (SUBJECT_NAME[e.subject] || e.subject) + " \u00b7 " + e.chapter;
     $("qCount").textContent = "Question " + (i + 1) + " of " + entries.length;
     $("qImg").src = e.image;
+    setAdvBadge($("qImg"), e.level === "advanced");
     drawStreak(e);
     $("qPrev").disabled = i === 0;
     $("qNext").disabled = i === entries.length - 1;
@@ -248,44 +272,73 @@
     location.replace(questionHash(q.bookId, entries[n].id));      // replace: the Back button still goes to the notebook
   }
 
-  function choose(choice) {
+  function onOption(choice) {
     if (q.answered || q.busy || q.index < 0) return;
     var e = entries[q.index];
     if (e.locked) return;
+    var t = typeOf(e);
+    if (t === "single") { submit(choice); return; }
+    if (t === "multiple") {
+      q.sel = window.AdvAnswer.toggleLetter(q.sel, choice) || "";
+      optionButtons().forEach(function (b) {
+        b.setAttribute("aria-pressed", window.AdvAnswer.has(q.sel, b.getAttribute("data-choice")) ? "true" : "false");
+      });
+      updateSubmit();
+    }
+  }
+
+  // choice is the answer text: "b", "acd" or "-1.5". The server checks it.
+  function submit(choice) {
+    if (q.answered || q.busy || q.index < 0) return;
+    var e = entries[q.index];
+    if (e.locked) return;
+    var t = typeOf(e), isNum = t === "numerical";
     q.busy = true;
     var btns = optionButtons();
-    btns.forEach(function (b) { b.disabled = true; });
-    var mine = null;
-    btns.forEach(function (b) { if (b.getAttribute("data-choice") === choice) mine = b; });
-    if (mine) mine.setAttribute("aria-pressed", "true");
+    btns.forEach(function (b) {
+      b.disabled = true;
+      if (!isNum) b.setAttribute("aria-pressed", window.AdvAnswer.has(choice, b.getAttribute("data-choice")) ? "true" : "false");
+    });
+    if (q.pad) q.pad.update({ show: isNum, value: isNum ? choice : "", enabled: false });
+    updateSubmit();
     var index = q.index;
+    function unlock() {
+      q.busy = false;
+      btns.forEach(function (b) { b.disabled = false; if (isNum || t === "single") b.setAttribute("aria-pressed", "false"); });
+      if (q.pad && isNum) q.pad.update({ show: true, value: choice, enabled: true });
+      updateSubmit();
+    }
     api("/api/notebook/" + e.id + "/result", { choice: choice }).then(function (res) {
       if (q.index !== index) return;                              // you already moved to another question
-      q.busy = false;
       var d = res.data || {};
       if (res.status === 409) {                                   // in play right now
-        e.locked = true; resetQuestion(); return;
+        q.busy = false; e.locked = true; resetQuestion(); return;
       }
       if (res.status !== 200 || (d.result !== "correct" && d.result !== "wrong")) {
-        btns.forEach(function (b) { b.disabled = false; b.setAttribute("aria-pressed", "false"); });
+        unlock();
         setFeedback("Couldn't check your answer. Try again.", "no");
         return;
       }
-      q.answered = true;
+      q.busy = false; q.answered = true;
+      var letters = d.correct_letters || String(d.correct_option || "").toLowerCase().replace(/[^a-d]/g, "");
       btns.forEach(function (b) {
+        var c = b.getAttribute("data-choice");
         b.setAttribute("aria-pressed", "false");
         b.disabled = true;
-        if (b.getAttribute("data-choice") === d.correct_option) b.classList.add("correct");
+        if (!isNum && letters.indexOf(c) !== -1) b.classList.add("correct");         // the right answer: green
+        else if (!isNum && window.AdvAnswer.has(choice, c)) b.classList.add("wrong"); // your wrong pick: red
       });
-      if (d.result === "wrong" && mine) mine.classList.add("wrong");
+      if (q.pad && isNum) q.pad.update({ show: true, value: choice, enabled: false, result: d.result,
+                                         note: d.result === "wrong" ? "Correct answer: " + (d.correct_text || d.correct_option) : "" });
       e.status = d.status; e.correct_streak = d.streak; e.times_practiced = d.times_practiced;
       drawStreak(e);
+      updateSubmit();
       var need = d.master_streak || 3;
       if (d.result === "correct") {
         setFeedback(d.just_mastered ? "Right! " + need + " in a row: this question is mastered."
                                     : "Right! " + d.streak + " of " + need + " in a row.", "ok");
       } else {
-        setFeedback("Not quite. The right answer is " + String(d.correct_option || "").toUpperCase() + ".", "no");
+        setFeedback("Not quite. The right answer is " + (d.correct_text || String(d.correct_option || "").toUpperCase()) + ".", "no");
       }
       $("qNote").textContent = e.note || "";
       $("qNote").hidden = !e.note;
@@ -293,15 +346,21 @@
       $("qRetry").focus();
     }).catch(function () {
       if (q.index !== index) return;
-      q.busy = false;
-      btns.forEach(function (b) { b.disabled = false; b.setAttribute("aria-pressed", "false"); });
+      unlock();
       setFeedback("Connection problem. Try again.", "no");
     });
   }
 
   function setupQuestionScreen() {
     optionButtons().forEach(function (b) {
-      b.addEventListener("click", function () { choose(b.getAttribute("data-choice")); });
+      b.addEventListener("click", function () { onOption(b.getAttribute("data-choice")); });
+    });
+    q.pad = window.AdvAnswer ? window.AdvAnswer.keypad($("qOptions"), { onChange: function (v) { q.num = v; updateSubmit(); } }) : null;
+    $("qSubmit").addEventListener("click", function () {
+      var e = entries[q.index];
+      if (!e) return;
+      if (typeOf(e) === "numerical") { var n = window.AdvAnswer.cleanNumber(q.num); if (n !== null) submit(n); }
+      else if (q.sel) submit(q.sel);
     });
     $("qBackBtn").addEventListener("click", function () { location.hash = "#book-" + q.bookId; });
     $("qPrev").addEventListener("click", function () { goTo(-1); });
@@ -313,7 +372,7 @@
       var t = ev.target && ev.target.tagName;
       if (t === "INPUT" || t === "TEXTAREA" || t === "SELECT") return;
       var k = ev.key.toLowerCase();
-      if (k === "a" || k === "b" || k === "c" || k === "d") { ev.preventDefault(); choose(k); }
+      if (k === "a" || k === "b" || k === "c" || k === "d") { ev.preventDefault(); if (typeOf(entries[q.index]) !== "numerical") onOption(k); }
       else if (ev.key === "ArrowLeft") { ev.preventDefault(); goTo(-1); }
       else if (ev.key === "ArrowRight") { ev.preventDefault(); goTo(1); }
       else if (ev.key === "Escape") { ev.preventDefault(); $("qBackBtn").click(); }

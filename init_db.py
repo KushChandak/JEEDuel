@@ -17,6 +17,15 @@ if "--reset-games" in sys.argv:
     conn.executescript("DROP TABLE IF EXISTS bot_plans; DROP TABLE IF EXISTS answers; DROP TABLE IF EXISTS lobbies;")
     print("Old lobbies and answers deleted")
 
+# JEE Advanced: questions get level ('main' / 'advanced') and answer_type ('single' / 'multiple' / 'numerical'),
+# and answers / practice_answers / bot_plans accept more than a-d. The tables are rebuilt with all their rows kept
+# (users, games, answers and practice runs are NOT touched) and a backup copy of duel.db is written first.
+# Safe to run again. No --reset-games needed for this.
+conn.commit()
+import advanced
+if advanced.upgrade(os.path.join(BASE_DIR, "duel.db")):
+    print("Advanced question support added")
+
 def add_column_if_missing(table, column, definition):
     """CREATE TABLE IF NOT EXISTS never changes a table that already exists, so
     add new columns to old databases here. Does nothing on a fresh database
@@ -82,4 +91,4 @@ conn.commit()
 # WAL lets the polling requests read while another request writes
 print("journal mode:", conn.execute("PRAGMA journal_mode=WAL").fetchone()[0])
 conn.close()
-print("Database ready")
+print("Database ready")

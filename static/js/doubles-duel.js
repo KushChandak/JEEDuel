@@ -1,3 +1,12 @@
+// JEE Advanced: a small ADV badge in the corner of the question board.
+function setAdvBadge(img, on) {
+  const board = img && img.closest(".board");
+  if (!board) return;
+  let b = board.querySelector(":scope > .adv-badge");
+  if (on && !b) { b = document.createElement("span"); b.className = "adv-badge"; b.textContent = "ADV"; b.title = "JEE Advanced question"; board.appendChild(b); }
+  else if (!on && b) b.remove();
+}
+
 // doubles-duel.js -> static/js/doubles-duel.js
 // The 2v2 match screen. The server runs the game and pushes THIS player's state over the socket (their own team's
 // picks only: the other team's selection never reaches this page). A tap on A-D is a PICK, not an answer:
@@ -192,6 +201,7 @@ function render(s) {
     shownImage = s.image;
     $("question_img").src = s.image;
   }
+  setAdvBadge($("question_img"), s.level === "advanced");
   if (s.phase === "reveal") deadline = Date.now() + s.seconds_to_next * 1000;
   if (s.phase === "question" && s.lockout_active) {
     lockoutDeadline = Date.now() + Math.max(0, s.lockout_seconds_left || 0) * 1000;

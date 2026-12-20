@@ -1,8 +1,29 @@
+// JEE Advanced: a small ADV badge in the corner of the question board.
+function setAdvBadge(img, on) {
+  const board = img && img.closest(".board");
+  if (!board) return;
+  let b = board.querySelector(":scope > .adv-badge");
+  if (on && !b) { b = document.createElement("span"); b.className = "adv-badge"; b.textContent = "ADV"; b.title = "JEE Advanced question"; board.appendChild(b); }
+  else if (!on && b) b.remove();
+}
+
 // The server runs the game and decides everything; this page shows the state the server
 // pushes over its socket and sends the player's answer.
 // Flow for a question: pick A/B/C/D (you can change your mind), then press Submit.
 const $ = (id) => document.getElementById(id);
 const buttons = Array.from(document.querySelectorAll(".opt"));
+// JEE Advanced: multiple correct (tick options) and numerical (keypad). selected = "b" / "acd" / "-1.5".
+const optionsEl = document.querySelector(".options");
+const advHint = document.createElement("p");
+advHint.className = "adv-hint"; advHint.hidden = true;
+optionsEl.parentNode.insertBefore(advHint, optionsEl);
+const numPad = window.AdvAnswer ? window.AdvAnswer.keypad(optionsEl, {
+  onChange: function (v) {
+    if (!state || state.answer_type !== "numerical" || state.phase !== "question") return;
+    selected = v === "" ? null : v;
+    render(state);
+  },
+}) : null;
 const submitBtn = $("submit");
 const skipBtn = $("skipBtn");
 const skipNote = $("skipNote");
@@ -206,6 +227,7 @@ function render(s) {
     shownImage = s.image;
     $("question_img").src = s.image;
   }
+  setAdvBadge($("question_img"), !s.formula && s.level === "advanced");
   paintFormulaQuestion(s);
   if (s.phase === "reveal") {
     deadline = Date.now() + s.seconds_to_next * 1000;
@@ -224,14 +246,30 @@ function render(s) {
   const canPick = s.phase === "question" && mine === null && !lockedOut && !optLocked;
   showOptionLock(optLocked && mine === null && !lockedOut);
 
+  const aType = s.answer_type || "single";
+  const isNum = aType === "numerical" && !s.formula;
+  const A = window.AdvAnswer;
+  const rightLetters = s.correct_letters || s.correct_option || "";     // every letter that is part of the key
+  optionsEl.style.display = isNum ? "none" : "";
   buttons.forEach((b) => {
     const c = b.dataset.choice;
+    const pickedNow = mine === null ? selected : mine;
     b.disabled = !canPick;
-    b.classList.toggle("picked", (mine === null ? selected === c : mine === c) && s.phase === "question");
-    b.classList.toggle("correct", s.phase === "reveal" && s.correct_option === c);
-    b.classList.toggle("wrong", s.phase === "reveal" && mine === c && s.correct_option !== c);
+    b.classList.toggle("picked", A.has(pickedNow, c) && s.phase === "question");
+    b.classList.toggle("correct", s.phase === "reveal" && A.has(rightLetters, c));
+    b.classList.toggle("wrong", s.phase === "reveal" && A.has(mine, c) && !A.has(rightLetters, c));
   });
-  submitBtn.disabled = !canPick || selected === null || sending;
+  if (numPad) {
+    const shown = mine !== null ? mine : (selected === null ? "" : selected);
+    numPad.update({
+      show: isNum, value: shown, enabled: canPick,
+      result: isNum && s.phase === "reveal" && mine !== null ? (s.my_correct ? "correct" : "wrong") : "",
+      note: isNum && s.phase === "reveal" ? "Correct answer: " + (s.correct_text || "") : "",
+    });
+  }
+  advHint.hidden = !(s.phase === "question" && mine === null && !lockedOut && aType !== "single" && !s.formula);
+  advHint.textContent = A.hint(aType);
+  submitBtn.disabled = !canPick || selected === null || sending || (isNum && !A.valid(selected));
   submitBtn.hidden = s.phase === "reveal" || lockedOut;
 
   // During a wrong-answer lockout, neither player can skip. The player who answered
@@ -438,7 +476,7 @@ function flyScoreBonus(scoreEl, text, tone) {
 function selectOption(choice) {
   if (!state || state.phase !== "question" || sending || Date.now() < lockEnd) return;
   if (state.my_choice || (submitted && submitted.q === state.question_no)) return;
-  selected = choice;
+  selected = (state.answer_type === "multiple") ? window.AdvAnswer.toggleLetter(selected, choice) : choice;
   render(state);                                   // update the highlight and the Submit button
 }
 
@@ -670,4 +708,4 @@ socket.on("connect_error", (err) => {
   }
 });
 
-setInterval(renderTimer, 200);
+setInterval(renderTimer, 200);

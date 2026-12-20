@@ -10,8 +10,10 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/game.css') }}?v=3">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/notebook.css') }}?v=5">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/notebook-view.css') }}?v=1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/adv-answer.css') }}?v=1">
+    <script src="{{ url_for('static', filename='js/adv-answer.js') }}?v=1" defer></script>
     <script src="{{ url_for('static', filename='js/notebook.js') }}?v=2" defer></script>
-    <script src="{{ url_for('static', filename='js/notebook_page.js') }}?v=3" defer></script>
+    <script src="{{ url_for('static', filename='js/notebook_page.js') }}?v=4" defer></script>
   <script src="{{ url_for('static', filename='js/grid-bg.js') }}" defer></script>
 </head>
 <body>
@@ -78,6 +80,7 @@
         <section class="card nb-qcard">
           <div class="nb-qmeta"><span id="qStreak" class="nb-streak" hidden></span></div>
           <div class="board"><img id="qImg" alt="Saved question"></div>
+          <p id="qHint" class="adv-hint" hidden></p>
           <div id="qOptions" class="options nb-qoptions" role="group" aria-label="Answer options">
             <button class="opt" data-choice="a" type="button" aria-pressed="false">A</button>
             <button class="opt" data-choice="b" type="button" aria-pressed="false">B</button>
@@ -86,9 +89,10 @@
           </div>
           <p id="qFeedback" class="nb-feedback" role="status" aria-live="polite" hidden></p>
           <p id="qNote" class="nb-notetext nb-qnote" hidden></p>
-          <p class="nb-keys">Keys: A to D to answer, left and right arrows to move, Esc to go back.</p>
+          <p class="nb-keys">Keys: A to D to answer (tick for multiple correct), left and right arrows to move, Esc to go back.</p>
           <div class="btn-row nb-qnav">
             <button id="qPrev" class="btn ghost" type="button">Previous</button>
+            <button id="qSubmit" class="btn" type="button" hidden disabled>Submit</button>
             <button id="qRetry" class="btn ghost" type="button" hidden>Try again</button>
             <button id="qNext" class="btn" type="button">Next</button>
           </div>

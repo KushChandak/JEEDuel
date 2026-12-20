@@ -34,6 +34,7 @@
         <div>
           <strong>Q{{ r.question_id }}</strong>
           <span class="muted">{{ r.subject|capitalize }} &middot; {{ r.chapter|replace('_', ' ')|title }}{% if r.grade %} &middot; Grade {{ r.grade }}{% endif %}</span>
+          <span class="tag">{{ 'Advanced' if r.level == 'advanced' else 'Main' }} &middot; {{ {'single': 'Single correct', 'multiple': 'Multiple correct', 'numerical': 'Numerical'}[r.answer_type] }}</span>
           {% if r.unreviewed %}<span class="tag warn">{{ r.unreviewed }} new</span>{% endif %}
         </div>
         <div class="muted">{{ r.reports }} {{ 'report' if r.reports == 1 else 'reports' }} &middot; last {{ r.last_report[:16] }} UTC</div>
@@ -48,10 +49,14 @@
           <form method="post" action="{{ url_for('admin_question_answer', qid=r.question_id, status=status) }}" class="answer-form">
             {{ m.csrf() }}
             <span>Answer key:</span>
-            {% for opt in ['a', 'b', 'c', 'd'] %}
-            <label class="opt"><input type="radio" name="correct_option" value="{{ opt }}" {{ 'checked' if r.correct_option == opt }}> {{ opt|upper }}</label>
-            {% endfor %}
+            <select name="answer_type" aria-label="Answer type">
+              {% for t, name in [('single', 'Single correct'), ('multiple', 'Multiple correct'), ('numerical', 'Numerical')] %}
+              <option value="{{ t }}" {{ 'selected' if r.answer_type == t }}>{{ name }}</option>
+              {% endfor %}
+            </select>
+            <input type="text" name="answer" value="{{ r.key_text }}" maxlength="80" required aria-label="Answer" style="min-width:150px">
             <button class="btn" type="submit">Save answer</button>
+            <small class="muted" style="flex-basis:100%">Single: B, or "A or B". Multiple: A, C, D (the exact set), or "A, C or C". Numerical: 8, "1.70 to 1.75" (both ends count), or "8 or 9". Compared to 2 decimals.</small>
           </form>
 
           <div class="qblock-actions">
