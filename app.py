@@ -5690,7 +5690,8 @@ def pick_practice_question_ids(conn, subject, syllabus, chapters, amount, exclud
                             args + extra_args + [level, n]).fetchall()
         return [r["id"] for r in rows]
 
-    want_adv = advanced.advanced_count(amount)
+    ADV_SHARE = 0.10   # 1 in 10
+    want_adv = sum(random.random() < ADV_SHARE for _ in range(amount))
     if not chapters:
         adv = draw("", [], "advanced", want_adv)
         main = draw("", [], "main", amount - len(adv))
