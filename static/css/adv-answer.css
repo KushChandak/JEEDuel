@@ -1,0 +1,35 @@
+/* JEE Advanced answer controls (multiple correct hint, numerical keypad, review answer lines). */
+.adv-hint { margin: 12px 0 0; text-align: center; color: var(--muted); font-size: 0.95rem; }
+.adv-hint b { color: var(--accent); font-weight: 700; }
+.adv-tag { display: inline-block; margin-left: 8px; padding: 2px 8px; border: 1px solid var(--border-strong); border-radius: 999px;
+  color: var(--muted); font: 600 0.72rem var(--font-body); letter-spacing: .04em; text-transform: uppercase; vertical-align: middle; }
+
+.adv-num { margin: 16px auto 0; max-width: 340px; }
+.adv-num-display { display: flex; align-items: center; justify-content: flex-end; min-height: 64px; padding: 8px 16px;
+  background: var(--bg); color: var(--text); border: 1px solid var(--border-strong); border-radius: 8px;
+  font: 600 28px var(--font-display); letter-spacing: .02em; overflow: hidden; word-break: break-all; }
+.adv-num-ph { color: var(--muted); font: 500 1rem var(--font-body); letter-spacing: 0; }
+.adv-keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px; }
+.adv-key { min-height: 54px; background: var(--bg); color: var(--text); border: 1px solid var(--border-strong); border-radius: 8px;
+  font: 600 21px var(--font-display); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.adv-key.wide { grid-column: span 2; }
+.adv-key.fn { color: var(--muted); }
+.adv-key:hover:not(:disabled) { border-color: var(--muted); }
+.adv-key:active:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.adv-key:disabled { cursor: default; opacity: .55; }
+.adv-num.correct .adv-num-display { background: var(--good); border-color: var(--good); color: var(--bg); }
+.adv-num.wrong .adv-num-display { background: var(--bad); border-color: var(--bad); color: var(--bg); }
+.adv-num-note { min-height: 20px; margin: 8px 0 0; text-align: center; color: var(--muted); font-size: .95rem; }
+.adv-num.is-off .adv-keys { opacity: .6; }
+.adv-num.correct .adv-keys, .adv-num.wrong .adv-keys { display: none; }
+
+/* review lines (result pages) */
+.adv-answerline { margin: 6px 0 0; color: var(--muted); font-size: .95rem; }
+.adv-answerline b { color: var(--text); }
+.adv-answerline .good { color: var(--good); }
+.adv-answerline .bad { color: var(--bad); }
+
+@media (max-width: 480px) {
+  .adv-num { max-width: none; }
+  .adv-key { min-height: 56px; }
+}

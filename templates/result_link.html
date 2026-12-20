@@ -26,7 +26,7 @@
                 <span class="gl-qwho">{{ r.who }}</span>
                 <span class="gl-qans">Answer {{ r.correct }}</span>
               </summary>
-              <img class="gl-qimg" src="{{ url_for('static', filename=r.image) }}" alt="Question {{ r.no or '' }}" loading="lazy">
+              <div class="gl-qwrap"><img class="gl-qimg" src="{{ url_for('static', filename=r.image) }}" alt="Question {{ r.no or '' }}" loading="lazy">{% if r.level == 'advanced' %}<span class="adv-badge" title="JEE Advanced question">ADV</span>{% endif %}</div>
             </details>
           </li>
           {% endfor %}

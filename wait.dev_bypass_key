@@ -1,1 +1,5 @@
 c3c59cc7a722f42a6c4168d15baae3d6f61a49996ec92e3c7de0a630689f9e9f
+
+powershell -NoProfile -ExecutionPolicy Bypass -File .\run_dev.ps1 
+
+just run the above command and wait a bit to bypass waitlist.

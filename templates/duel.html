@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 <!DOCTYPE html>
 <html lang="en" data-theme="{{ theme }}">
 <head>
@@ -196,3 +197,203 @@
     </main>
 </body>
 </html>
+=======
+<!DOCTYPE html>
+<html lang="en" data-theme="{{ theme }}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Fight!</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;800&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/game.css') }}?v=4">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/vs-intro.css') }}?v=6">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/round-card.css') }}?v=2">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/count-reel.css') }}?v=1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile-fix.css') }}?v=1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/adv-answer.css') }}?v=1">
+    <style>
+      /* messages sit between the clock header and the question image; empty ones take no room.
+         Tight on purpose: one short line each, with only the page's normal 8px gap between them. */
+      .stage > .feedback, .duel-notes .feedback { min-height: 0; margin: 0; line-height: 1.3; }
+      .duel-notes { margin: -2px 0 8px; }
+      .duel-notes .feedback:empty { display: none; }
+      .duel-notes:not(:has(.feedback:not(:empty))) { display: none; }      /* nothing to say: no space at all */
+      /* make the question harder to copy or save (only stops casual attempts) */
+      body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+      #question_img { pointer-events: none; -webkit-user-drag: none; }
+      @media print { #questionBox { display: none !important; } }
+
+      /* one row: Submit, Skip, Sound, Report */
+      #questionBox .btn-row { align-items: stretch; }
+      #questionBox .btn-row .navbtn { min-height: 48px; padding: 0 20px; font-size: 18px; }
+      @media (max-width: 560px) {
+        /* Submit stays full width; the other three share the next line(s) */
+        #questionBox .btn-row .btn.ghost,
+        #questionBox .btn-row .navbtn { flex: 1 1 auto; padding: 0 12px; font-size: 16px; }
+      }
+
+      /* 10 s option lock at the start of every duel question: a quiet bar with a thin line that drains as time runs out */
+      .dl-banner { position: relative; display: flex; align-items: center; gap: 10px; margin: 12px 0 0; padding: 13px 16px 15px; overflow: hidden;
+        background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+        color: var(--muted); font-size: 15px; font-weight: 500; }
+      .dl-banner[hidden] { display: none; }
+      .dl-banner .dl-lockico { flex: none; width: 17px; height: 17px; color: var(--muted); }
+      .dl-banner .dl-count { margin-left: auto; color: var(--text); font: 700 17px var(--font-display); font-variant-numeric: tabular-nums; }
+      .dl-banner::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--accent);
+        transform-origin: left center; transform: scaleX(var(--p, 1)); transition: transform 0.25s linear; }
+      .opt .dl-lockico { display: none; }
+      .opt.dl-locked { position: relative; opacity: 0.5; filter: saturate(0.6); cursor: not-allowed; }
+      /* Formula rapid fire: text question, and every option is "A  formula" */
+      .formula-q { font: 600 24px/1.5 var(--font-display); color: var(--text); text-align: center; }
+      .formula-q[hidden] { display: none; }
+      .options.formula { grid-template-columns: repeat(2, 1fr); }
+      @media (max-width: 560px) { .options.formula { grid-template-columns: 1fr; } .formula-q { font-size: 20px; } }
+      .opt.has-formula { display: flex; align-items: center; gap: 14px; padding: 10px 16px; text-align: left; font-weight: 500; font-size: 20px; }
+      .opt-l { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; border: 1.5px solid currentColor; font: 700 17px var(--font-display); }
+      .opt-f { min-width: 0; overflow-x: auto; overflow-y: hidden; }
+      #timer.urgent { color: var(--bad); }
+      .opt.dl-locked .dl-lockico { display: block; position: absolute; right: 12px; top: 50%; width: 20px; height: 20px; margin-top: -10px; color: var(--muted, #aaa); }
+    </style>
+    {% if formula %}
+    {# Formula rapid fire: formulas are drawn by KaTeX (loaded before duel.js, so it is ready when the first question shows) #}
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js" defer></script>
+    {% endif %}
+    <script src="{{ url_for('static', filename='js/socket.io.min.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/confetti.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/gsap.min.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/vs-intro.js') }}?v=9" defer></script>
+    <script src="{{ url_for('static', filename='js/round-card.js') }}?v=2" defer></script>
+    <script src="{{ url_for('static', filename='js/count-reel.js') }}?v=3" defer></script>
+    <script src="{{ url_for('static', filename='js/adv-answer.js') }}?v=1" defer></script>
+    <script src="{{ url_for('static', filename='js/duel.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/grid-bg.js') }}" defer></script>
+</head>
+<body class="center-page">
+    {% include "_league_icons.html" %}
+    {% include "_elo_icons.html" %}
+    {% macro vs_stats(c) %}{% if c %}<div class="vs-stats">
+          <span class="vs-chip lg-{{ c.league_tier }}"><svg class="lg-icon" viewBox="0 0 64 72" aria-hidden="true"><use href="#lg-{{ c.league_tier }}"/></svg><span class="t"><small>League</small><b>{{ c.league_name }}</b></span></span>
+          <span class="vs-chip el-{{ c.elo.tier }}">{% if c.elo.ranked %}<svg class="el-icon" viewBox="0 0 64 64" aria-hidden="true"><use href="#el-{{ c.elo.tier }}"/></svg>{% endif %}<span class="t"><small>{{ c.elo.subject|capitalize }} tier</small><b>{{ c.elo.tier_name if c.elo.ranked else 'Unranked' }}</b></span></span>
+        </div>{% endif %}{% endmacro %}
+    <script>
+        const CODE = {{ code | tojson }};
+        const ME = {{ me | tojson }};
+    </script>
+
+    {# cinematic V/S intro: hidden until duel.js starts it during the countdown #}
+    <div id="vsIntro" class="vs" aria-hidden="true" hidden>
+      <div class="vs-stage">
+        <div class="vs-half l"></div>
+        <div class="vs-half r"></div>
+        <div class="vs-streaks"></div>
+        <div class="vs-letters"><span class="vs-l vs-v">V</span><span class="vs-l vs-s">S</span></div>
+        <div class="vs-name l">{{ avatar_img(me, 'lg') }}<div class="vs-id"><small>You</small><b id="vsMe"></b></div>{{ vs_stats(vs_cards.get(me)) }}</div>
+        <div class="vs-name r">{% if opponent %}{{ avatar_img(opponent, 'lg') }}{% endif %}<div class="vs-id"><small>Rival</small><b id="vsOpp"></b></div>{{ vs_stats(vs_cards.get(opponent)) }}</div>
+      </div>
+      <div class="vs-flash"></div>
+    </div>
+
+    {# round title card: shown at the end of the answer reveal, driven by duel.js (see round-card.js) #}
+    <div id="roundCard" class="rc" aria-hidden="true" hidden>
+      <div class="rc-stage">
+        <div class="rc-half l"></div>
+        <div class="rc-half r"></div>
+        <div class="rc-center">
+          <div class="rc-label" id="rcLabel">Round</div>
+          <div class="rc-num" id="rcNum">2</div>
+          <div class="rc-score">
+            <span class="rc-side l">{{ avatar_img(me, 'sm') }}<small id="rcMe"></small><b id="rcMyScore">0</b></span>
+            <span class="rc-dash">:</span>
+            <span class="rc-side r"><b id="rcOppScore">0</b><small id="rcOpp"></small>{% if opponent %}{{ avatar_img(opponent, 'sm') }}{% endif %}</span>
+          </div>
+        </div>
+      </div>
+      <div class="rc-flash"></div>
+    </div>
+
+    {# question-count reel: spins and lands on the real number near the end of the countdown (see count-reel.js) #}
+    <div id="countReel" class="cr" aria-hidden="true" hidden>
+      <div class="cr-stage">
+        <div class="cr-label">This duel has</div>
+        <div class="cr-window"><div class="cr-strip" id="crStrip"></div></div>
+        <div class="cr-unit">questions</div>
+      </div>
+      <div class="cr-flash"></div>
+    </div>
+
+    <main class="stage">
+      <header class="scorebar">
+        <div class="player">{{ avatar_img(me, 'xs') }}<span class="name" id="meName">{{ me }}</span><span class="pts" id="myScore">0</span><span class="bubble" id="myBubble" hidden></span></div>
+        <div class="mid"><span id="qLabel">&nbsp;</span><span id="timer"></span></div>
+        <div class="player right"><span class="pts" id="oppScore">0</span><span class="name" id="oppName"></span>{% if opponent %}{{ avatar_img(opponent, 'xs') }}{% endif %}<span class="bubble theirs" id="oppBubble" hidden></span></div>
+      </header>
+
+      {# both players' skill tiers in this subject (not shown in a bot match) #}
+      {% if elo_vs %}
+      <p class="feedback elo-vs">{{ elo_vs.subject|capitalize }} rating: you {% if elo_vs.me.ranked %}<svg class="el-icon sm el-{{ elo_vs.me.tier }}" viewBox="0 0 64 64" aria-hidden="true"><use href="#el-{{ elo_vs.me.tier }}"/></svg>{% endif %}{{ elo_vs.me.tier_name if elo_vs.me.ranked else 'Unranked' }} &middot; {{ elo_vs.opponent }} {% if elo_vs.opp.ranked %}<svg class="el-icon sm el-{{ elo_vs.opp.tier }}" viewBox="0 0 64 64" aria-hidden="true"><use href="#el-{{ elo_vs.opp.tier }}"/></svg>{% endif %}{{ elo_vs.opp.tier_name if elo_vs.opp.ranked else 'Unranked' }}</p>
+      {% endif %}
+
+      <p id="botNote" class="feedback" hidden>Practice match. Your rating moves by 25% of a normal duel and no XP is paid.</p>
+
+      <section id="countdownBox" class="bigcard">
+        <p>Get ready</p>
+        <h1 id="countdown" class="big">...</h1>
+      </section>
+
+      <section id="questionBox" hidden>
+        <div class="duel-notes">
+          <p id="skipNote" class="feedback" aria-live="polite"></p>
+          <p id="awayNote" class="feedback" aria-live="polite"></p>
+          <p id="feedback" class="feedback" aria-live="polite"></p>
+        </div>
+        <div class="board"><img id="question_img" alt="The question" draggable="false"></div>
+        <div id="formulaBox" class="board formula-q" hidden><span id="formulaQ"></span></div>
+        <p id="lockNote" class="dl-banner" role="status" hidden><svg class="dl-lockico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2" fill="currentColor"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span class="dl-label">Options unlock in</span><span class="dl-count"><b id="lockLeft">10</b>s</span></p>
+        <div class="options" style="margin-top:16px" role="group" aria-label="Answer options">
+          <button class="opt" data-choice="a" type="button">A<svg class="dl-lockico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2" fill="currentColor"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+          <button class="opt" data-choice="b" type="button">B<svg class="dl-lockico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2" fill="currentColor"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+          <button class="opt" data-choice="c" type="button">C<svg class="dl-lockico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2" fill="currentColor"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+          <button class="opt" data-choice="d" type="button">D<svg class="dl-lockico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2" fill="currentColor"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+        </div>
+        <div class="btn-row" style="margin-top:16px">
+          <button id="submit" class="btn" type="button" disabled>Submit answer</button>
+          <button id="skipBtn" class="btn ghost" type="button" hidden>Skip question</button>
+          <button id="soundBtn" class="navbtn" type="button">Sound: On</button>
+          <button id="reactBtn" class="navbtn" type="button" aria-expanded="false" aria-controls="reactTray">React</button>
+          <button id="reportBtn" class="navbtn" type="button">Report player</button>
+        </div>
+        <div id="reactTray" class="reactions" hidden>
+          <div class="react-group" role="group" aria-label="Emoji reactions">
+            <button class="react emoji" data-react="thumbs" type="button" aria-label="Thumbs up">&#128077;</button>
+            <button class="react emoji" data-react="fire" type="button" aria-label="Fire">&#128293;</button>
+            <button class="react emoji" data-react="cool" type="button" aria-label="Cool">&#128526;</button>
+            <button class="react emoji" data-react="wow" type="button" aria-label="Surprised">&#128558;</button>
+            <button class="react emoji" data-react="sweat" type="button" aria-label="Nervous">&#128517;</button>
+            <button class="react emoji" data-react="clap" type="button" aria-label="Clap">&#128079;</button>
+          </div>
+          <div class="react-group" role="group" aria-label="Quick messages">
+            <button class="react" data-react="gg" type="button">GG</button>
+            <button class="react" data-react="skip" type="button">Let's Skip!</button>
+            <button class="react" data-react="skipit" type="button">Skip it?</button>
+            <button class="react" data-react="nice" type="button">Nice one!</button>
+            <button class="react" data-react="know" type="button">Do you know this one?</button>
+            <button class="react" data-react="idea" type="button">No idea</button>
+            <button class="react" data-react="tough" type="button">Tough one!</button>
+            <button class="react" data-react="fast" type="button">Too fast!</button>
+            <button class="react" data-react="how" type="button">How?!</button>
+            <button class="react" data-react="bad" type="button">My bad</button>
+            <button class="react" data-react="yes" type="button">Yes!</button>
+            <button class="react" data-react="no" type="button">No</button>
+          </div>
+        </div>
+      </section>
+
+      <p id="conn" class="conn" hidden>Connection problem. Trying again...</p>
+    </main>
+</body>
+</html>
+>>>>>>> c2be6cc42d0d7dd01e629b39d54f6e63753dce6a

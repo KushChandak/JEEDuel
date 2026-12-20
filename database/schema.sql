@@ -48,10 +48,16 @@ CREATE TABLE IF NOT EXISTS questions (
   subject        TEXT NOT NULL
                  CHECK (subject IN ('math', 'physics', 'chemistry')),
   image_path     TEXT NOT NULL UNIQUE,
+  -- The answer key. single: 'b' (or 'a|b' = either is accepted); multiple: 'acd' (exact set; 'bd|d' = either set);
+  -- numerical: '8', a range '1.70:1.75' (both ends count) or '8|9'. See advanced.py.
   correct_option TEXT NOT NULL
-                 CHECK (correct_option IN ('a', 'b', 'c', 'd')),
+                 CHECK (length(correct_option) BETWEEN 1 AND 80),
   grade          INTEGER                      -- 11 or 12 (set by putq.py from questions.csv)
-                 CHECK (grade IN (11, 12))
+                 CHECK (grade IN (11, 12)),
+  level          TEXT NOT NULL DEFAULT 'main'          -- 'main' or 'advanced' (JEE Advanced)
+                 CHECK (level IN ('main', 'advanced')),
+  answer_type    TEXT NOT NULL DEFAULT 'single'
+                 CHECK (answer_type IN ('single', 'multiple', 'numerical'))
 );
 
 -- One row per duel. Players are stored by username (as before).
@@ -153,7 +159,7 @@ CREATE TABLE IF NOT EXISTS answers (
   lobby_id    INTEGER NOT NULL REFERENCES lobbies(id) ON DELETE CASCADE,
   q_no        INTEGER NOT NULL CHECK (q_no BETWEEN 1 AND 11),
   username    TEXT NOT NULL REFERENCES users(username) ON DELETE CASCADE,
-  choice      TEXT NOT NULL CHECK (choice IN ('a', 'b', 'c', 'd')),
+  choice      TEXT NOT NULL CHECK (length(choice) BETWEEN 1 AND 20),   -- 'b', 'acd' or '-1.5' (see advanced.py)
   is_correct  INTEGER NOT NULL,
   answered_at REAL NOT NULL,
   UNIQUE (lobby_id, q_no, username)
@@ -339,7 +345,7 @@ CREATE TABLE IF NOT EXISTS practice_answers (
   question_id INTEGER NOT NULL REFERENCES questions(id),
 
   -- NULL = not answered yet. The player may change a choice until the run finishes.
-  choice      TEXT CHECK (choice IN ('a', 'b', 'c', 'd')),
+  choice      TEXT CHECK (length(choice) BETWEEN 1 AND 20),   -- 'b', 'acd' or '-1.5' (see advanced.py)
   is_correct  INTEGER CHECK (is_correct IN (0, 1)),   -- NULL until answered
   answered_at REAL,                                   -- server time of the latest answer
   time_spent  REAL NOT NULL DEFAULT 0,                -- seconds this question was on screen (sent by the browser, for stats only, never used for the clock)
@@ -351,6 +357,8 @@ CREATE TABLE IF NOT EXISTS practice_answers (
 -- setup screen ("which chapters exist?") and random question picking
 CREATE INDEX IF NOT EXISTS idx_questions_subject_grade_chapter
   ON questions(subject, grade, chapter);
+CREATE INDEX IF NOT EXISTS idx_questions_level
+  ON questions(subject, level, grade, chapter);
 
 -- ============================================================================
 -- QUICK REACTIONS (preset emojis / messages during a duel, no free text)
@@ -580,7 +588,7 @@ VALUES ('PracticeBot', '!', '12', 1);
 CREATE TABLE IF NOT EXISTS bot_plans (
   lobby_id  INTEGER NOT NULL REFERENCES lobbies(id) ON DELETE CASCADE,
   q_no      INTEGER NOT NULL CHECK (q_no BETWEEN 1 AND 11),  -- question SLOT, like answers.q_no
-  choice    TEXT NOT NULL CHECK (choice IN ('a', 'b', 'c', 'd')),
+  choice    TEXT NOT NULL CHECK (length(choice) BETWEEN 1 AND 20),   -- 'b', 'acd' or '-1.5' (see advanced.py)
   answer_at REAL NOT NULL,                    -- server time.time() when the bot "answers"
   done      INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1)),
   UNIQUE (lobby_id, q_no)                     -- one plan per question, even if planned twice

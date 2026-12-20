@@ -1,3 +1,4 @@
+{% from "_review_opts.html" import review_opts %}
 <!DOCTYPE html>
 <html lang="en" data-theme="{{ theme }}">
 <head>
@@ -10,6 +11,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/game.css') }}?v=4">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/notebook.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/result.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/adv-answer.css') }}?v=1">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/promo.css') }}?v=1">
     <script src="{{ url_for('static', filename='js/notebook.js') }}" defer></script>
     {% if rows and rows[0].formula %}
@@ -304,11 +306,11 @@
                   {% elif r.who == 'Opponent' %}{{ opponent }} got the point
                   {% else %}Nobody got the point{% endif %}
                 </span>
-                <span class="rs-qans">Answer <b>{{ r.correct }}</b></span>
+                <span class="rs-qans">Answer <b>{{ r.correct }}</b>{% if r.answer_type == 'multiple' %} <span class="adv-tag">Multiple correct</span>{% elif r.answer_type == 'numerical' %} <span class="adv-tag">Numerical</span>{% endif %}</span>
               </div>
               <div class="rs-qtools">
                 {# bookmark: saves the question to your notebook (Practice > Notebook) #}
-                {% if not r.formula %}<button type="button" class="bookmark" data-qid="{{ r.question_id }}" data-saved="{{ 1 if r.bookmarked else 0 }}" data-source="{{ 'bot' if is_bot else 'duel' }}"></button>{% endif %}
+                {% if not r.formula and r.bookmarkable %}<button type="button" class="bookmark" data-qid="{{ r.question_id }}" data-saved="{{ 1 if r.bookmarked else 0 }}" data-source="{{ 'bot' if is_bot else 'duel' }}"></button>{% endif %}
                 {# red flag: report a wrong question / answer key to the admins #}
                 <button type="button" class="qreport{{ ' reported' if r.reported }}" data-qid="{{ r.question_id }}" data-reported="{{ 1 if r.reported else 0 }}" aria-pressed="{{ 'true' if r.reported else 'false' }}" aria-label="{{ 'Question reported' if r.reported else 'Report this question' }}" title="{{ 'Reported - thanks' if r.reported else 'Report a problem with this question' }}">
                   <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false">
@@ -331,7 +333,8 @@
               </div>
             </div>
             {% elif r.image %}
-            <div class="board"><img src="{{ url_for('static', filename=r.image) }}" alt="{{ 'Skipped question' if r.skipped else 'Question ' ~ r.no }}" loading="lazy"></div>
+            <div class="board"><img src="{{ url_for('static', filename=r.image) }}" alt="{{ 'Skipped question' if r.skipped else 'Question ' ~ r.no }}" loading="lazy">{% if r.level == 'advanced' %}<span class="adv-badge" title="JEE Advanced question">ADV</span>{% endif %}</div>
+            {{ review_opts(r.answer_type or 'single', r.marks) }}
             {% endif %}
           </article>
           {% endfor %}

@@ -106,10 +106,10 @@ dialog .btn-row { justify-content: flex-end; }
 .rowhead { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 4px; }
 .rowhead strong { font-family: var(--font-display); font-size: 20px; }
 .rowhead .chapter { color: var(--muted); font-size: 17px; }
-.tag { padding: 2px 10px; border: 1px solid var(--border-strong); border-radius: 999px; font-size: 15px; font-weight: 600; }
+.tag { padding: 3px 13px; border: 1.5px solid var(--border-strong); border-radius: 999px; font-size: 17px; font-weight: 700; }
 .tag.correct { color: var(--good); border-color: var(--good); }
 .tag.wrong { color: var(--bad); border-color: var(--bad); }
-.tag.skipped { color: var(--muted); }
+.tag.skipped { color: var(--draw); border-color: var(--draw); }
 
 /* history table button */
 td .navbtn { min-height: 36px; padding: 0 12px; font-size: 16px; }
