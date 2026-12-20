@@ -1048,14 +1048,14 @@ def index():
         return redirect(url_for("home"))
     if WAITLIST_MODE:
         return waitlist_page()
-    return redirect(url_for("q"))
+    return render_template("question.html")           # the landing page lives right at the front door
 
 
 @app.route("/q")
 def q():
-    if WAITLIST_MODE:
-        return waitlist_page()
-    return render_template("question.html")
+    # the landing page used to live here. A permanent (301) redirect keeps old links working and tells Google
+    # that / is the one real address, so the page is not counted twice.
+    return redirect(url_for("index"), code=301)
 
 
 # ---------------------------------------------------------------- waitlist
@@ -1256,10 +1256,10 @@ def privacy():
 
 
 # ---------------------------------------------------------------- sitemap (for Google Search Console)
-# Only pages a logged-out visitor can open and that return 200 belong here (not "/", it redirects to /q).
+# Only pages a logged-out visitor can open and that return 200 belong here (so not /q, it redirects to /).
 # Add a path to this list when you make a new public page. Submit https://jee.duels.in/sitemap.xml in Search Console.
 SITEMAP_BASE_URL = "https://jee.duels.in"
-SITEMAP_PATHS = ("/q", "/signup", "/login", "/privacy")
+SITEMAP_PATHS = ("/", "/signup", "/login", "/privacy")
 
 
 @app.route("/sitemap.xml")
@@ -1332,7 +1332,7 @@ def logout():
             conn.execute("UPDATE users SET last_seen = NULL WHERE username = ?", (me,))   # offline at once
     session.clear()
     kick_user(me)                          # close any open socket for this account too
-    return redirect(url_for("q"))
+    return redirect(url_for("index"))
 
 
 @app.route("/home")
