@@ -1255,6 +1255,21 @@ def privacy():
     return render_template("privacy.html")
 
 
+# ---------------------------------------------------------------- sitemap (for Google Search Console)
+# Only pages a logged-out visitor can open and that return 200 belong here (not "/", it redirects to /q).
+# Add a path to this list when you make a new public page. Submit https://jee.duels.in/sitemap.xml in Search Console.
+SITEMAP_BASE_URL = "https://jee.duels.in"
+SITEMAP_PATHS = ("/q", "/signup", "/login", "/privacy")
+
+
+@app.route("/sitemap.xml")
+def sitemap_xml():
+    urls = "".join("  <url><loc>%s%s</loc></url>\n" % (SITEMAP_BASE_URL, path) for path in SITEMAP_PATHS)
+    xml = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+           '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + urls + '</urlset>\n')
+    return Response(xml, mimetype="application/xml")
+
+
 @app.route("/login")
 def login():
     return render_template("login.html")
