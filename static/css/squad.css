@@ -157,3 +157,82 @@ input.sq-input[type="text"]:focus { outline: none; border-color: var(--accent); 
 @media (prefers-reduced-motion: reduce) {
   .sq-pop, .sq-toast { animation: none; }
 }
+/* ===== phones only: bottom tab bar (tablet and computer are untouched) ===== */
+@media (max-width: 599.98px) {
+  body:has(.menu-row) { --tab: 62px; padding-bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px)); }
+  body:has(.menu-row) .topbar { padding-left: max(10px, env(safe-area-inset-left)); }
+
+  body > .menu-row { z-index: 90; top: 0; left: 0; width: 0; }
+  body > .menu-row:has(.menu-panel:not(.closed)) { z-index: 110; }
+  body > .menu-row::after {                    /* the bar's background */
+    content: ""; position: fixed; left: 0; right: 0; bottom: 0;
+    height: calc(var(--tab) + env(safe-area-inset-bottom, 0px));
+    background: var(--surface); border-top: 1px solid var(--border-strong);
+    pointer-events: auto; z-index: 0;
+  }
+
+  /* the panel becomes the "More" sheet above the bar */
+  .menu-row .menu-panel, .menu-row .menu-panel.closed {
+    position: fixed; left: 8px; right: 8px; width: auto; padding: 0; overflow: visible;
+    bottom: calc(var(--tab) + 8px + env(safe-area-inset-bottom, 0px));
+    view-transition-name: none; transition: none; z-index: 1;
+  }
+  .menu-row .menu-panel.closed { background: transparent; border-color: transparent; box-shadow: none; pointer-events: none; }
+  .menu-row .menu-body, .menu-row .menu-panel.closed .menu-body { grid-template-rows: 1fr; visibility: visible; transition: none; }
+  .menu-row .menu-inner { overflow: visible; }
+  .menu-row .menu-links { padding: 6px; gap: 2px; }
+  .menu-row .menu-panel.closed .menu-links { padding: 0; }
+  .menu-row .menu-links a:nth-child(2) { order: 1; }      /* in More: after Notebook */
+  .menu-row .menu-links a[href*="admin"] { order: 2; }
+  .menu-row .menu-foot { margin: 0 8px 8px; padding-top: 8px; }
+  .menu-row .menu-panel.closed :is(.menu-foot, .menu-links a:nth-child(2), .menu-links a:nth-child(4), .menu-links a[href*="admin"]) { display: none; }
+
+  /* five tabs: Home, Leaderboard, Practice, Community, Profile (the sixth slot is "More") */
+  .menu-row .menu-links a:is(:nth-child(1), :nth-child(3), :nth-child(5), :nth-child(6), :last-child):not([href*="admin"]) {
+    position: fixed; bottom: env(safe-area-inset-bottom, 0px); width: calc(100% / 6); height: var(--tab);
+    display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 3px;
+    padding: 4px 1px; border: 0; border-radius: 0; background: none; pointer-events: auto;
+    font-size: 10.5px; line-height: 1.1; text-align: center; overflow-wrap: normal;
+  }
+  .menu-row .menu-links a:nth-child(1) { left: 0; }
+  .menu-row .menu-links a:nth-child(5) { left: calc(100% / 6); }
+  .menu-row .menu-links a:nth-child(3) { left: calc(200% / 6); }
+  .menu-row .menu-links a:nth-child(6) { left: calc(300% / 6); }
+  .menu-row .menu-links a:last-child   { left: calc(400% / 6); }
+  .menu-row .menu-links a[aria-current="page"] { color: var(--text); }
+  .menu-row .menu-links a:is(:nth-child(1), :nth-child(3), :nth-child(5), :nth-child(6), :last-child)[aria-current="page"]::before {
+    left: 28%; right: 28%; top: 0; bottom: auto; width: auto; height: 3px;
+  }
+  .menu-row .menu-links .mi { width: 22px; height: 22px; }
+  .menu-row .menu-links a:nth-child(6) .nav-badge {
+    position: absolute; top: 4px; left: 55%; margin: 0; min-width: 16px; padding: 0 4px; font-size: 10px; line-height: 16px;
+  }
+  .menu-row .menu-links a:nth-child(6) .nav-badge[hidden] { display: none; }
+
+  /* the old 3-line button is now the "More" tab */
+  .menu-row .menu-head { display: block; }
+  .menu-row .menu-btn {
+    position: fixed; right: 0; bottom: env(safe-area-inset-bottom, 0px);
+    width: calc(100% / 6); height: var(--tab); flex-direction: column; gap: 13px; padding-top: 8px;
+    background: none; color: var(--muted); border-radius: 0; pointer-events: auto;
+  }
+  .menu-row .menu-btn[aria-expanded="true"] { color: var(--text); }
+  .menu-row .menu-bars { width: 18px; height: 2px; box-shadow: 0 -6px 0 currentColor, 0 6px 0 currentColor; }
+  .menu-row .menu-btn::after { content: "More"; font: 500 10.5px var(--font-body); }
+}
+
+/* phones: the daily challenge stops above the tab bar, so its pull bar stays visible */
+@media (max-width: 599.98px) {
+  body:has(.menu-row) .daily-shade { bottom: calc(var(--tab) + env(safe-area-inset-bottom, 0px)); }
+}
+
+/* phones: top bar keeps only the logo, streak and theme button */
+@media (max-width: 599.98px) {
+  body .topbar :is(.nav-me, .nav-tier, .discord-btn) { display: none; }
+  body .topbar .brand { margin-right: auto; }
+}
+
+/* phones: bring back the logo square (there is room for it now) */
+@media (max-width: 599.98px) {
+  body .topbar .brand::before { display: block; }
+}

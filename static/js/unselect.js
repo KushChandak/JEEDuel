@@ -87,3 +87,18 @@
     document.querySelectorAll("form").forEach(function (f) { if (f.querySelector(GROUPS)) sync(f); });
   });
 })();
+
+// phones: the tab bar stays tappable while the "More" sheet is folded
+(function () {
+  var body = document.getElementById("menuBody");
+  var panel = document.getElementById("menuPanel");
+  if (!body || !panel) return;
+  var phone = matchMedia("(max-width: 599.98px)");
+  function free() { if (phone.matches && body.inert) body.inert = false; }
+  new MutationObserver(free).observe(body, { attributes: true, attributeFilter: ["inert"] });
+  phone.addEventListener("change", function () {
+    if (phone.matches) free();
+    else body.inert = panel.classList.contains("closed");
+  });
+  free();
+})();
