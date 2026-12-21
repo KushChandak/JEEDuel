@@ -1,0 +1,7 @@
+{# Install-as-app support. Put {% include "_pwa_head.html" %} inside the <head> of every page. #}
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/apple-touch-icon.png') }}">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="JEE Duels">
+<script src="{{ url_for('static', filename='js/pwa.js') }}" defer></script>

@@ -24,7 +24,6 @@ from authlib.integrations.flask_client import OAuth
 from flask_bcrypt import Bcrypt
 from flask_socketio import SocketIO, emit, join_room
 
-import advanced                                        # JEE Advanced questions: answer types, grading, database upgrade
 from skill_syllabus import SYLLABUS_JSON, TOPICS as SKILL_TOPICS, links_json     # the JEE Main + Advanced syllabus of the Skill Tree page
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -95,45 +94,6 @@ MAX_SKIPS = 1              # skips allowed per duel. A skip needs BOTH players t
 LOBBY_MAX_QUESTIONS = 10   # most REAL questions a lobby can hold (a friend challenge may ask for this many;
                            # random duels still draw MIN_QUESTIONS..MAX_QUESTIONS, so matchmaking is unchanged)
 MAX_SLOTS = LOBBY_MAX_QUESTIONS + MAX_SKIPS      # 11 = the q1_id ... q11_id columns in schema.sql
-
-# JEE Advanced. Every question is 'main' or 'advanced' and has an answer type (single / multiple / numerical).
-# 1v1 duels (friend challenges and bot matches too) and solo practice use all types, about 1 Advanced in 3.
-# Doubles, the daily challenge, the mistake notebook and tournaments only use plain A-D single answer questions.
-# Set this to False if those modes should use Main questions only (no Advanced at all):
-ADVANCED_IN_OTHER_MODES = True
-
-
-def plain_sql(alias=""):
-    """SQL for the questions the other modes may use: one letter A-D as the answer (and Main only,
-    when ADVANCED_IN_OTHER_MODES is False)."""
-    sql = advanced.single_sql(alias)
-    if not ADVANCED_IN_OTHER_MODES:
-        sql += f" AND {alias + '.' if alias else ''}level = 'main'"
-    return "(" + sql + ")"
-
-
-def is_plain_question(q):
-    """The Python twin of plain_sql() for a question row."""
-    return (q["answer_type"] == "single" and len(q["correct_option"]) == 1
-            and (ADVANCED_IN_OTHER_MODES or q["level"] == "main"))
-def review_marks(answer_type, key, choice):
-    """What the review screens need to colour a question: was the answer right, the answer as typed,
-    and which letters to light up green. The player's wrong letters are red, the right ones green."""
-    answer_type = answer_type or "single"
-    c = advanced.clean_choice(answer_type, choice) if choice not in (None, "") else None
-    ok = bool(c is not None and advanced.is_correct(answer_type, key, c))
-    letters = ""
-    if answer_type != "numerical":
-        alts = ["".join(sorted(set(a.lower()))) for a in str(key or "").split("|") if a]
-        if ok:
-            letters = c
-        elif alts:
-            letters = "".join(sorted(set("".join(alts)))) if answer_type == "single" else alts[0]
-    return {"answered": c is not None, "ok": ok, "mine": c or "",
-            "mine_text": advanced.pretty_choice(answer_type, c) if c is not None else "",
-            "correct_letters": letters, "correct_text": advanced.pretty_key(answer_type, key)}
-
-
 QUESTION_COLS = ", ".join(f"q{i}_id" for i in range(1, MAX_SLOTS + 1))   # "q1_id, q2_id, ... q11_id"
 # Anti-cheating: a player whose tab is hidden for this many seconds while a question
 # is open loses that question (the rival gets the point).
@@ -338,7 +298,8 @@ GUEST_ENDPOINTS = frozenset({
     "static", "guest_page", "guest_wait", "guest_status",
     "duel", "duel_state", "duel_answer", "duel_skip", "duel_report", "duel_react", "result",
     "avatar_image", "ping", "logout", "signup", "register", "login", "validatelogin", "index", "q",
-    "google_start", "google_callback", "signup_complete", "privacy"})
+    "google_start", "google_callback", "signup_complete", "privacy",
+    "web_manifest", "service_worker", "sitemap_xml", "robots_txt"})
 
 # Referrals: a player shares /signup?ref=<their username>. When somebody signs up through it,
 # BOTH get REFERRAL_XP. Referral XP counts for the all-time XP (leaderboard) but NOT for the
@@ -871,7 +832,6 @@ def add_skill_schema(conn):
 def check_schema():
     """Stop with a clear message if the lobbies table is from the old version."""
     widen_lobby_slots()              # lobbies hold up to LOBBY_MAX_QUESTIONS questions: upgrades an older database by itself
-    advanced.upgrade(DB_PATH)        # JEE Advanced: questions.level / answer_type and answers that are not only a-d (backup first)
     with db() as conn:
         add_duel_mode_column(conn)   # duels.mode (normal / formula)
         add_theme_column(conn)       # the colour theme column is added here by itself, no init_db.py needed
@@ -1326,6 +1286,39 @@ def robots_txt():
     lines = ["User-agent: *"] + ["Disallow: " + path for path in ROBOTS_DISALLOW]
     lines += ["Allow: /", "", "Sitemap: " + SITEMAP_BASE_URL + "/sitemap.xml", ""]
     return Response("\n".join(lines), mimetype="text/plain")
+
+
+# ---------------------------------------------------------------- install as an app (PWA)
+# Chrome shows its "Install" option when the site has a manifest, icons and a service worker, over HTTPS.
+# static/js/pwa.js adds our own "Install JEE Duels" prompt on top of that.
+@app.route("/manifest.webmanifest")
+def web_manifest():
+    icon = lambda name, size, purpose: {"src": "/static/icons/" + name, "sizes": "%dx%d" % (size, size),
+                                        "type": "image/png", "purpose": purpose}
+    manifest = {
+        "id": "/",
+        "name": "JEE Duels",
+        "short_name": "JEE Duels",
+        "description": "1v1 JEE practice duels with your friends. Same question, same clock, one winner.",
+        "start_url": "/?source=pwa",
+        "scope": "/",
+        "display": "standalone",
+        "background_color": "#0e1116",
+        "theme_color": "#0e1116",
+        "icons": [icon("icon-192.png", 192, "any"), icon("icon-512.png", 512, "any"),
+                  icon("icon-maskable-512.png", 512, "maskable")],
+    }
+    resp = jsonify(manifest)
+    resp.mimetype = "application/manifest+json"
+    return resp
+
+
+@app.route("/sw.js")
+def service_worker():
+    # must be served from the site root so it covers every page; no-cache so updates reach people quickly
+    resp = app.send_static_file("sw.js")
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 
 @app.route("/login")
@@ -2174,10 +2167,9 @@ def doubles_state(conn, d, me):
     else:
         s["phase"] = "reveal"
         s["seconds_to_next"] = max(0.0, d["q_ended"] + REVEAL_SECONDS - now)
-    q = conn.execute("SELECT image_path, correct_option, level FROM questions WHERE id = ?", (doubles_q_id(d, n),)).fetchone()
+    q = conn.execute("SELECT image_path, correct_option FROM questions WHERE id = ?", (doubles_q_id(d, n),)).fetchone()
     s["reactions"] = doubles_reactions(conn, d["id"], now)         # {username: {id, key, age}}, all four players
     s["image"] = url_for("static", filename=q["image_path"])
-    s["level"] = q["level"]                                         # 'main' / 'advanced': the ADV badge
     row = conn.execute("SELECT * FROM doubles_team_q WHERE match_id = ? AND q_no = ? AND team = ?",
                        (d["id"], n, my_team)).fetchone()
     names = [me] + ([mate] if mate else [])
@@ -2516,13 +2508,12 @@ def doubles_result(code):
         other = "B" if team == "A" else "A"
         rows = []
         for i, qid in enumerate(json.loads(d["question_ids"]), start=1):
-            qrow = conn.execute("SELECT image_path, correct_option, level FROM questions WHERE id = ?", (qid,)).fetchone()
+            qrow = conn.execute("SELECT image_path, correct_option FROM questions WHERE id = ?", (qid,)).fetchone()
             tq = {r["team"]: r for r in conn.execute("SELECT team, choice, is_correct FROM doubles_team_q "
                                                     "WHERE match_id = ? AND q_no = ?", (d["id"], i))}
             w = doubles_q_winner(conn, d["id"], i)
-            rows.append({"no": i, "image": qrow["image_path"], "level": qrow["level"], "question_id": qid,
+            rows.append({"no": i, "image": qrow["image_path"], "question_id": qid,
                          "bookmarked": is_bookmarked(conn, me, qid),
-                         "marks": review_marks("single", qrow["correct_option"], tq[team]["choice"] if team in tq else None),
                          "reported": is_question_reported(conn, me, qid),
                          "correct": qrow["correct_option"].upper(),
                          "mine": (tq[team]["choice"] or "").upper() if team in tq else "",
@@ -2704,19 +2695,18 @@ def random_question_count():
 
 
 def pick_question_ids(conn, subject, amount, syllabus):
-    """Random PLAIN (A-D single answer) question ids, filtered by syllabus. Used by doubles; 1v1 duels and
-    practice use pick_practice_question_ids, which also mixes in Advanced questions.
+    """Random question ids for one lobby, filtered by syllabus:
          "JE"  -> any grade (full JEE syllabus)
          "11"  -> only questions with grade = 11
          "12"  -> only questions with grade = 12"""
     if syllabus == "JE":
         rows = conn.execute(
-            "SELECT id FROM questions WHERE subject = ? AND image_path NOT LIKE 'formula/%' AND " + plain_sql()
-            + " ORDER BY RANDOM() LIMIT ?", (subject, amount)).fetchall()
+            "SELECT id FROM questions WHERE subject = ? AND image_path NOT LIKE 'formula/%' ORDER BY RANDOM() LIMIT ?",
+            (subject, amount)).fetchall()
     else:
         rows = conn.execute(
-            "SELECT id FROM questions WHERE subject = ? AND grade = ? AND image_path NOT LIKE 'formula/%' AND "
-            + plain_sql() + " ORDER BY RANDOM() LIMIT ?", (subject, int(syllabus), amount)).fetchall()
+            "SELECT id FROM questions WHERE subject = ? AND grade = ? AND image_path NOT LIKE 'formula/%' ORDER BY RANDOM() LIMIT ?",
+            (subject, int(syllabus), amount)).fetchall()
     return [r["id"] for r in rows]
 
 
@@ -2779,10 +2769,10 @@ def create_lobby(conn, host, subject, syllabus, public, invited=None, amount=Non
         amount = random_question_count()
     if mode == "formula":
         picked = pick_formula_question_ids(conn, subject, amount + MAX_SKIPS, syllabus)
-    else:                                # same picker as solo practice (chapters = None: every chapter). About 1 question
-        picked = pick_practice_question_ids(conn, subject, syllabus, chapters, amount)     # in 3 is Advanced, for BOTH players,
-        picked += pick_practice_question_ids(conn, subject, syllabus, chapters, MAX_SKIPS,  # spare question included
-                                             exclude=picked)
+    elif chapters:                       # challenge with chapters: same picker as solo practice
+        picked = pick_practice_question_ids(conn, subject, syllabus, chapters, amount + MAX_SKIPS)
+    else:
+        picked = pick_question_ids(conn, subject, amount + MAX_SKIPS, syllabus)
     if len(picked) < amount + MAX_SKIPS:
         if explicit:
             raise NotEnoughQuestions()
@@ -3528,9 +3518,11 @@ def bot_plan(conn, d, n):
     mean, spread, p = bot_profile(conn, player, d["subject"])
     p = bot_question_p(conn, p, qid, d["subject"]) + bot_form_adjust(conn, player)
     p = min(BOT_MAX_P, max(BOT_MIN_P, p))
-    qrow = conn.execute("SELECT correct_option, answer_type, level FROM questions WHERE id = ?", (qid,)).fetchone()
-    p = min(BOT_MAX_P, max(BOT_MIN_P, p * advanced.bot_skill_factor(qrow["level"], qrow["answer_type"])))
-    choice = advanced.bot_choice(qrow["answer_type"], qrow["correct_option"], random.random() < p)
+    correct = conn.execute("SELECT correct_option FROM questions WHERE id = ?", (qid,)).fetchone()["correct_option"]
+    if random.random() < p:
+        choice = correct
+    else:
+        choice = random.choice([o for o in "abcd" if o != correct])
     delay = min(BOT_MAX_SECONDS, max(BOT_MIN_SECONDS, random.gauss(mean, spread * 0.7)))
     conn.execute("INSERT OR IGNORE INTO bot_plans (lobby_id, q_no, choice, answer_at) VALUES (?, ?, ?, ?)",
                  (d["id"], n, choice, d["q_started"] + delay))
@@ -3558,9 +3550,9 @@ def bot_answer_if_due(conn, d, now):
         return False
     if d[f"w{n}_id"] is not None:                 # the player already won this question
         return False
-    qrow = conn.execute("SELECT correct_option, answer_type FROM questions WHERE id = ?",
-                        (d[f"q{n}_id"],)).fetchone()
-    is_correct = int(advanced.is_correct(qrow["answer_type"], qrow["correct_option"], plan["choice"]))
+    correct = conn.execute("SELECT correct_option FROM questions WHERE id = ?",
+                           (d[f"q{n}_id"],)).fetchone()["correct_option"]
+    is_correct = int(plan["choice"] == correct)
     try:
         conn.execute("INSERT INTO answers (lobby_id, q_no, username, choice, is_correct, answered_at) "
                      "VALUES (?, ?, ?, ?, ?, ?)",
@@ -3759,10 +3751,8 @@ def build_state(conn, d, me):
     if s["phase"] == "reveal":                   # who lost this question for being away?
         s["away_loss"] = away_loss_of(conn, d, n, me)
 
-    q = conn.execute("SELECT image_path, correct_option, answer_type, level FROM questions WHERE id = ?",
+    q = conn.execute("SELECT image_path, correct_option FROM questions WHERE id = ?",
                      (d[f"q{n}_id"],)).fetchone()
-    s["answer_type"] = q["answer_type"]                    # single / multiple / numerical: how the browser asks for the answer
-    s["level"] = q["level"]                                # 'main' / 'advanced': the ADV badge on the question
     if is_formula(d):                                      # text question + four formula options instead of an image
         s["image"] = ""
         s["formula"] = formula_content(conn, d[f"q{n}_id"])
@@ -3770,13 +3760,11 @@ def build_state(conn, d, me):
         s["bookmarked"] = False
     else:
         s["image"] = url_for("static", filename=q["image_path"])
-        s["question_id"] = d[f"q{n}_id"]                      # for the bookmark icon (every question type can be saved)
+        s["question_id"] = d[f"q{n}_id"]                      # for the bookmark icon
         s["bookmarked"] = is_bookmarked(conn, me, d[f"q{n}_id"])
-    mine = conn.execute("SELECT choice, is_correct FROM answers WHERE lobby_id = ? AND q_no = ? AND username = ?",
+    mine = conn.execute("SELECT choice FROM answers WHERE lobby_id = ? AND q_no = ? AND username = ?",
                         (d["id"], n, me)).fetchone()
     s["my_choice"] = mine["choice"] if mine else None
-    if s["phase"] == "reveal":
-        s["my_correct"] = bool(mine["is_correct"]) if mine else None
 
     # The first incorrect answer determines who is locked out and when the opponent's
     # solving window ends. answers.answered_at is the authoritative start time.
@@ -3802,8 +3790,6 @@ def build_state(conn, d, me):
 
     if s["phase"] == "reveal":
         s["correct_option"] = q["correct_option"]
-        s["correct_text"] = advanced.pretty_key(q["answer_type"], q["correct_option"])      # "B", "A, C", "1.70 to 1.75"
-        s["correct_letters"] = advanced.letters_in_key(q["correct_option"]) if q["answer_type"] != "numerical" else ""
         w = d[f"w{n}_id"]
         s["q_winner"] = "me" if w == me else ("opponent" if w else None)
     return s
@@ -3856,10 +3842,9 @@ def duel_state(code):
 @login_required
 def duel_answer(code):
     data = request.get_json(silent=True) or {}
-    raw_choice = data.get("choice", "")
+    choice = str(data.get("choice", "")).lower()
     q_no = data.get("q_no")
-    if (not isinstance(raw_choice, (str, int, float)) or isinstance(raw_choice, bool) or len(str(raw_choice)) > 24
-            or not isinstance(q_no, int) or isinstance(q_no, bool) or not 1 <= q_no <= MAX_SLOTS):
+    if choice not in ("a", "b", "c", "d") or not isinstance(q_no, int) or not 1 <= q_no <= MAX_SLOTS:
         return jsonify(error="bad request"), 400
 
     with db() as conn:
@@ -3874,12 +3859,9 @@ def duel_answer(code):
         if time.time() < d["q_started"] + lock_seconds(d):
             return jsonify(result="locked")          # options are locked for the first seconds of every duel question
 
-        qrow = conn.execute("SELECT correct_option, answer_type FROM questions WHERE id = ?",
-                            (d[f"q{q_no}_id"],)).fetchone()
-        choice = advanced.clean_choice(qrow["answer_type"], raw_choice)     # 'b' / 'acd' / '-1.5'
-        if choice is None:
-            return jsonify(error="bad request"), 400
-        is_correct = int(advanced.is_correct(qrow["answer_type"], qrow["correct_option"], choice))
+        correct = conn.execute("SELECT correct_option FROM questions WHERE id = ?",
+                               (d[f"q{q_no}_id"],)).fetchone()["correct_option"]
+        is_correct = int(choice == correct)
         answered_at = time.time()
         try:
             conn.execute("INSERT INTO answers (lobby_id, q_no, username, choice, is_correct, answered_at) "
@@ -4041,7 +4023,7 @@ def result(code):
         # Real questions are numbered 1, 2, 3...; a skipped one has no number.
         real_no = 0
         for i in range(1, min(d["cur_q"], MAX_SLOTS) + 1):
-            qrow = conn.execute("SELECT image_path, correct_option, answer_type, level FROM questions WHERE id = ?",
+            qrow = conn.execute("SELECT image_path, correct_option FROM questions WHERE id = ?",
                                 (d[f"q{i}_id"],)).fetchone()
             w = d[f"w{i}_id"]
             skipped = bool(d[f"sk{i}"])
@@ -4050,17 +4032,12 @@ def result(code):
             if not skipped:
                 real_no += 1                   # skipped slots don't get a question number
             fc = formula_content(conn, d[f"q{i}_id"]) if is_formula(d) else None
-            my_ans = conn.execute("SELECT choice FROM answers WHERE lobby_id = ? AND q_no = ? AND username = ?",
-                                  (d["id"], i, me)).fetchone()
             rows.append({"no": None if skipped else real_no, "image": None if fc else qrow["image_path"],
-                         "marks": review_marks(qrow["answer_type"], qrow["correct_option"], my_ans["choice"] if my_ans else None),
                          "formula": fc,                  # rapid fire: {"question", "options"} (result.html draws it)
                          "question_id": d[f"q{i}_id"],
                          "bookmarked": False if fc else is_bookmarked(conn, me, d[f"q{i}_id"]),
-                         "bookmarkable": not fc,        # every question type can go in the notebook
                          "reported": is_question_reported(conn, me, d[f"q{i}_id"]),
-                         "correct": advanced.pretty_key(qrow["answer_type"], qrow["correct_option"]),   # "B", "A, C", "1.70 to 1.75"
-                         "answer_type": qrow["answer_type"], "level": qrow["level"],
+                         "correct": qrow["correct_option"].upper(),
                          "who": who, "skipped": skipped,
                          "away": away_loss_of(conn, d, i, me)})
     my_pts, opp_pts = scores(d, me)
@@ -4206,11 +4183,17 @@ def result(code):
         if aw:
             xp_note = ("%d question%s won because your opponent left the tab paid %d%% of the usual XP (+%s each)."
                        % (aw, "" if aw == 1 else "s", round(AWAY_WIN_SHARE * 100), round(XP_PER_CORRECT * AWAY_WIN_SHARE, 2)))
-    return render_template("result.html", code=code, me=me, opponent=opponent or "Opponent",
+    resp = app.make_response(render_template("result.html", code=code, me=me, opponent=opponent or "Opponent",
                            my_pts=my_pts, opp_pts=opp_pts, headline=headline, outcome=outcome,
                            note=note, rows=rows, xp_gain=xp_gain, xp_note=xp_note, bot_note=bot_note, reported=reported, elo=elo, elo_now=elo_now,
                            vs_bot=opponent == BOT_USERNAME, stats=stats, league=league, ratings=ratings, subject=d["subject"],
-                           xp_win=XP_WIN, xp_draw=XP_DRAW, xp_correct=XP_PER_CORRECT)
+                           xp_win=XP_WIN, xp_draw=XP_DRAW, xp_correct=XP_PER_CORRECT))
+    with db() as conn:
+        finished = conn.execute("SELECT COUNT(*) FROM lobbies WHERE status = 'finished' AND (host_id = ? OR guest_id = ?)",
+                                (me, me)).fetchone()[0]
+    if finished == 1:        # this is their very first finished duel: static/js/pwa.js reads this once and offers the install
+        resp.set_cookie("jd_first_duel", "1", max_age=60 * 60 * 24 * 365, samesite="Lax")
+    return resp
 
 
 # ---------------------------------------------------------------- XP, leaderboard, profile
@@ -5387,16 +5370,15 @@ def link_result_page(conn, d, me):
     me_guest = bool(row and row["is_guest"])
     rows, real_no = [], 0
     for i in range(1, min(d["cur_q"], MAX_SLOTS) + 1):
-        q = conn.execute("SELECT image_path, correct_option, answer_type, level FROM questions WHERE id = ?", (d[f"q{i}_id"],)).fetchone()
+        q = conn.execute("SELECT image_path, correct_option FROM questions WHERE id = ?", (d[f"q{i}_id"],)).fetchone()
         if q is None:
             continue
         skipped = bool(d[f"sk{i}"])
         w = d[f"w{i}_id"]
         if not skipped:
             real_no += 1
-        rows.append({"no": None if skipped else real_no, "image": q["image_path"],
-                     "correct": advanced.pretty_key(q["answer_type"], q["correct_option"]), "answer_type": q["answer_type"],
-                     "level": q["level"], "skipped": skipped,
+        rows.append({"no": None if skipped else real_no, "image": q["image_path"], "correct": q["correct_option"].upper(),
+                     "skipped": skipped,
                      "who": "Skipped" if skipped else "You" if w == me else "Opponent" if w else "Nobody"})
     if d["winner"] is None:
         headline, outcome = "It's a draw", "draw"
@@ -5619,7 +5601,7 @@ def practice_state(conn, s):
     """Everything the exam screen needs. Never includes a correct answer."""
     now = time.time()
     rows = conn.execute(
-        """SELECT pa.position, pa.choice, pa.question_id, q.image_path, q.answer_type, q.level, q.correct_option,
+        """SELECT pa.position, pa.choice, pa.question_id, q.image_path,
                   EXISTS (SELECT 1 FROM notebook_entries n
                           WHERE n.username = ? AND n.question_id = pa.question_id) AS bookmarked
            FROM practice_answers pa JOIN questions q ON q.id = pa.question_id
@@ -5632,9 +5614,6 @@ def practice_state(conn, s):
             "marks_correct": PRACTICE_MARKS_CORRECT, "marks_wrong": PRACTICE_MARKS_WRONG,
             "questions": [{"position": r["position"], "question_id": r["question_id"],
                            "bookmarked": bool(r["bookmarked"]),
-                           "bookmarkable": True,                     # every question type can go in the notebook
-                           "answer_type": r["answer_type"],          # single / multiple / numerical (never the answer itself)
-                           "level": r["level"],                      # 'main' / 'advanced': the ADV badge
                            "image": url_for("static", filename=r["image_path"]),
                            "choice": r["choice"]} for r in rows]}
 
@@ -5662,64 +5641,31 @@ def split_evenly(amount, capacity):
     return take
 
 
-def pick_practice_question_ids(conn, subject, syllabus, chapters, amount, exclude=()):
-    """Question ids for one run or duel. Same syllabus rule as before:
+def pick_practice_question_ids(conn, subject, syllabus, chapters, amount):
+    """Question ids for one run. Same syllabus rule as the duels:
     "JE" = any grade, "11" / "12" = only that grade.
     chapters None or empty = every chapter, mixed at random.
     chapters = a list: the amount is split equally between them, and the questions stay
-    grouped by chapter, in the order the chapters were chosen (random inside each chapter).
-
-    About 1 question in 3 is Advanced (advanced_count: 3 -> 1, 4 -> 1 or 2, 5 -> 2 or 1 ...). The Advanced
-    ones come from the same chapters and count INSIDE `amount`. If there are not enough Advanced
-    questions the rest are Main questions of the same chapters (and the other way round, so a
-    chapter that only has Advanced questions left still fills the run). Positions are shuffled.
-    `exclude` = ids that must not be picked again (the duel's spare question)."""
+    grouped by chapter, in the order the chapters were chosen (random inside each chapter)."""
     base, args = "FROM questions WHERE subject = ? AND image_path NOT LIKE 'formula/%'", [subject]
     if syllabus != "JE":
         base += " AND grade = ?"
         args.append(int(syllabus))
-    exclude = [int(x) for x in exclude]
-    if exclude:
-        base += " AND id NOT IN (" + ",".join("?" * len(exclude)) + ")"
-        args = args + exclude
-
-    def draw(extra, extra_args, level, n):
-        if n <= 0:
-            return []
-        rows = conn.execute("SELECT id " + base + extra + " AND level = ? ORDER BY RANDOM() LIMIT ?",
-                            args + extra_args + [level, n]).fetchall()
+    if not chapters:
+        rows = conn.execute("SELECT id " + base + " ORDER BY RANDOM() LIMIT ?", args + [amount]).fetchall()
         return [r["id"] for r in rows]
 
-    ADV_SHARE = 0.10   # 1 in 10
-    want_adv = sum(random.random() < ADV_SHARE for _ in range(amount))
-    if not chapters:
-        adv = draw("", [], "advanced", want_adv)
-        main = draw("", [], "main", amount - len(adv))
-        if len(adv) + len(main) < amount:                  # not enough Main: top up with more Advanced
-            adv += draw(" AND id NOT IN (%s)" % ",".join("?" * len(adv)) if adv else "", list(adv),
-                        "advanced", amount - len(adv) - len(main))
-        ids = adv + main
-        random.shuffle(ids)
-        return ids
-
     marks = ",".join("?" * len(chapters))
-    have = {c: {"main": 0, "advanced": 0} for c in chapters}
-    for r in conn.execute("SELECT chapter, level, COUNT(*) AS n " + base + " AND chapter IN (" + marks
-                          + ") GROUP BY chapter, level", args + list(chapters)).fetchall():
-        have[r["chapter"]][r["level"]] = r["n"]
-    take = split_evenly(amount, {c: have[c]["main"] + have[c]["advanced"] for c in chapters})
-    adv_cap = {c: min(take[c], have[c]["advanced"]) for c in chapters}
-    adv_take = split_evenly(min(want_adv, sum(adv_cap.values())), adv_cap)
+    counts = {r["chapter"]: r["n"] for r in conn.execute(
+        "SELECT chapter, COUNT(*) AS n " + base + " AND chapter IN (" + marks + ") GROUP BY chapter",
+        args + list(chapters)).fetchall()}
+    take = split_evenly(amount, {c: counts.get(c, 0) for c in chapters})
     ids = []
-    for c in chapters:                                      # the order the player chose them in
-        n_adv = adv_take[c]
-        n_main = take[c] - n_adv
-        if n_main > have[c]["main"]:                        # this chapter ran out of Main: Advanced fills in
-            n_adv += n_main - have[c]["main"]
-            n_main = have[c]["main"]
-        part = draw(" AND chapter = ?", [c], "advanced", n_adv) + draw(" AND chapter = ?", [c], "main", n_main)
-        random.shuffle(part)
-        ids.extend(part)
+    for c in chapters:                          # the order the player chose them in
+        if take[c] > 0:
+            rows = conn.execute("SELECT id " + base + " AND chapter = ? ORDER BY RANDOM() LIMIT ?",
+                                args + [c, take[c]]).fetchall()
+            ids.extend(r["id"] for r in rows)
     return ids
 
 
@@ -5971,10 +5917,11 @@ def practice_answer(sid):
     The answer is NOT checked for me here: the result comes when the run is over."""
     data = request.get_json(silent=True) or {}
     position, choice = data.get("position"), data.get("choice")
+    if choice is not None:
+        choice = str(choice).lower()
     spent = data.get("time_spent", 0)
     if (not int_in_range(position, 1, PRACTICE_MAX_QUESTIONS)
-            or not (choice is None or (isinstance(choice, (str, int, float)) and not isinstance(choice, bool)
-                                       and len(str(choice)) <= 24))):
+            or choice not in (None, "a", "b", "c", "d")):
         return jsonify(error="bad request"), 400
     if isinstance(spent, bool) or not isinstance(spent, (int, float)) or not math.isfinite(spent):
         spent = 0
@@ -5985,20 +5932,15 @@ def practice_answer(sid):
         if s["status"] != "active":
             return jsonify(result="closed")
         row = conn.execute(
-            """SELECT pa.id, q.correct_option, q.answer_type
+            """SELECT pa.id, q.correct_option
                FROM practice_answers pa JOIN questions q ON q.id = pa.question_id
                WHERE pa.session_id = ? AND pa.position = ?""", (sid, position)).fetchone()
         if row is None:
             return jsonify(error="bad request"), 400
-        if choice is not None:
-            choice = advanced.clean_choice(row["answer_type"], choice)       # 'b' / 'acd' / '-1.5'
-            if choice is None:
-                return jsonify(error="bad request"), 400
         if choice is None:                      # clearing the answer
             is_correct, answered_at = None, None
         else:
-            is_correct = int(advanced.is_correct(row["answer_type"], row["correct_option"], choice))
-            answered_at = time.time()
+            is_correct, answered_at = int(choice == row["correct_option"]), time.time()
         conn.execute(
             "UPDATE practice_answers SET choice = ?, is_correct = ?, answered_at = ?, opened = 1, "
             "time_spent = time_spent + ? WHERE id = ?",
@@ -6051,7 +5993,7 @@ def practice_result(sid):
             return jsonify(result="active")
         rows = conn.execute(
             """SELECT pa.position, pa.choice, pa.is_correct, pa.time_spent, pa.question_id, pa.opened,
-                      q.image_path, q.correct_option, q.chapter, q.answer_type, q.level,
+                      q.image_path, q.correct_option, q.chapter,
                       EXISTS (SELECT 1 FROM notebook_entries n
                               WHERE n.username = ? AND n.question_id = pa.question_id) AS bookmarked
                FROM practice_answers pa JOIN questions q ON q.id = pa.question_id
@@ -6061,11 +6003,6 @@ def practice_result(sid):
                    "image": url_for("static", filename=r["image_path"]),
                    "chapter": r["chapter"], "your_choice": r["choice"],
                    "correct": r["correct_option"],
-                   "answer_type": r["answer_type"], "level": r["level"],
-                   "bookmarkable": True,
-                   "marks": review_marks(r["answer_type"], r["correct_option"], r["choice"]),
-                   "correct_text": advanced.pretty_key(r["answer_type"], r["correct_option"]),    # "B", "A, C", "1.70 to 1.75"
-                   "your_text": advanced.pretty_choice(r["answer_type"], r["choice"]),
                    "status": (("skipped" if r["opened"] else "unopened") if r["choice"] is None
                               else "correct" if r["is_correct"] else "wrong"),
                    "time_spent": round(r["time_spent"], 1)} for r in rows]
@@ -6329,9 +6266,6 @@ def notebook_toggle():
             if data.get("notebook_id") is not None:
                 conn.execute("UPDATE notebook_entries SET notebook_id = ? WHERE id = ?", (book, row["id"]))
             return jsonify(result="saved", saved=True, entry=notebook_entry_json(conn, me, qid))
-        qrow = conn.execute("SELECT 1 FROM questions WHERE id = ?", (qid,)).fetchone()
-        if qrow is None:
-            return jsonify(error="not found"), 404           # every answer type (single, multiple, numerical) can be saved
         sources = seen_sources(conn, me, qid)
         if not sources:
             return jsonify(error="not found"), 404
@@ -6407,7 +6341,7 @@ def notebook_list():
                                 args).fetchall()
         rows_sql = ("SELECT n.id, n.question_id, n.notebook_id, n.source, n.note, n.status, n.correct_streak, "
                     "n.times_practiced, n.last_practiced_at, n.mastered_at, n.created_at, "
-                    "q.image_path, q.subject, q.chapter, q.grade, q.level, q.answer_type " + base)
+                    "q.image_path, q.subject, q.chapter, q.grade " + base)
         rows_args = list(args)
         if chapter:
             rows_sql += " AND q.chapter = ?"
@@ -6419,8 +6353,7 @@ def notebook_list():
         note_max=NOTEBOOK_NOTE_MAX,
         chapters=[{"subject": r["subject"], "chapter": r["chapter"], "count": r["n"]} for r in chapters],
         entries=[{"id": r["id"], "question_id": r["question_id"], "notebook_id": r["notebook_id"],
-                  "image": url_for("static", filename=r["image_path"]), "level": r["level"],
-                  "answer_type": r["answer_type"],
+                  "image": url_for("static", filename=r["image_path"]),
                   "subject": r["subject"], "chapter": r["chapter"], "grade": r["grade"],
                   "source": r["source"], "note": r["note"], "status": r["status"],
                   "correct_streak": r["correct_streak"], "times_practiced": r["times_practiced"],
@@ -6432,22 +6365,21 @@ def notebook_list():
 @app.route("/api/notebook/<int:entry_id>/result", methods=["POST"])
 @login_required
 def notebook_result(entry_id):
-    """One practice attempt. JSON: choice ("b", "acd" or "-1.5", depending on the question type). The
-    SERVER checks it. Right: the streak goes up by 1 (at NOTEBOOK_MASTER_STREAK the entry becomes
-    mastered). Wrong: the streak goes back to 0, and a mastered entry becomes active again. No XP."""
+    """One practice attempt. JSON: choice ("a" to "d"). The SERVER checks it. Right: the streak
+    goes up by 1 (at NOTEBOOK_MASTER_STREAK the entry becomes mastered). Wrong: the streak goes
+    back to 0, and a mastered entry becomes active again. No XP."""
     data = request.get_json(silent=True) or {}
-    raw_choice = data.get("choice")
+    choice = data.get("choice")
+    choice = choice.lower() if isinstance(choice, str) else None
+    if choice not in ("a", "b", "c", "d"):
+        return jsonify(error="bad request"), 400
     with db() as conn:
         e = my_entry(conn, entry_id)
         if e["question_id"] in live_question_ids(conn, session["username"]):
             return jsonify(result="locked"), 409     # in play right now: no answer yet
-        q = conn.execute("SELECT correct_option, answer_type, level FROM questions WHERE id = ?",
+        q = conn.execute("SELECT correct_option FROM questions WHERE id = ?",
                          (e["question_id"],)).fetchone()
-        choice = advanced.clean_choice(q["answer_type"], raw_choice if isinstance(raw_choice, str) else None)
-        if choice is None:
-            return jsonify(error="bad request"), 400
-        marks = review_marks(q["answer_type"], q["correct_option"], choice)
-        is_correct = marks["ok"]
+        is_correct = choice == q["correct_option"]
         if is_correct:
             conn.execute(
                 """UPDATE notebook_entries
@@ -6467,7 +6399,6 @@ def notebook_result(entry_id):
         new = conn.execute("SELECT status, correct_streak, times_practiced FROM notebook_entries "
                            "WHERE id = ?", (entry_id,)).fetchone()
     return jsonify(result="correct" if is_correct else "wrong", correct_option=q["correct_option"],
-                   correct_text=marks["correct_text"], correct_letters=marks["correct_letters"],
                    streak=new["correct_streak"], status=new["status"],
                    times_practiced=new["times_practiced"], master_streak=NOTEBOOK_MASTER_STREAK,
                    just_mastered=e["status"] == "active" and new["status"] == "mastered")
@@ -6923,19 +6854,18 @@ def seconds_until_reset():
 def daily_for(conn, day):
     """The challenge row for this day (with its question), picking the question if
     nobody has asked yet. None only when there are no questions in the database."""
-    sql = ("SELECT d.day, q.id AS question_id, q.image_path, q.correct_option, q.level "
+    sql = ("SELECT d.day, q.id AS question_id, q.image_path, q.correct_option "
            "FROM daily_challenges d JOIN questions q ON q.id = d.question_id WHERE d.day = ?")
     row = conn.execute(sql, (day,)).fetchone()
     if row is not None:
         return row
     cutoff = (date.fromisoformat(day) - timedelta(days=DAILY_NO_REPEAT_DAYS)).isoformat()
     pick = conn.execute(
-        "SELECT id FROM questions WHERE image_path NOT LIKE 'formula/%' AND " + plain_sql() + " AND id NOT IN "
+        "SELECT id FROM questions WHERE image_path NOT LIKE 'formula/%' AND id NOT IN "
         "(SELECT question_id FROM daily_challenges WHERE day >= ?) ORDER BY RANDOM() LIMIT 1",
         (cutoff,)).fetchone()
     if pick is None:        # every question was used within the window: allow a repeat
-        pick = conn.execute("SELECT id FROM questions WHERE image_path NOT LIKE 'formula/%' AND " + plain_sql()
-                            + " ORDER BY RANDOM() LIMIT 1").fetchone()
+        pick = conn.execute("SELECT id FROM questions WHERE image_path NOT LIKE 'formula/%' ORDER BY RANDOM() LIMIT 1").fetchone()
     if pick is None:
         return None
     # OR IGNORE: if two players are the first to ask at the same moment, the first one's
@@ -6974,7 +6904,7 @@ def daily_state():
             "SELECT choice, is_correct, xp_awarded FROM daily_attempts WHERE day = ? AND username = ?",
             (day, session["username"])).fetchone()
         data = dict(available=True, day=day, xp=DAILY_XP, seconds_left=seconds_until_reset(),
-                    image=url_for("static", filename=d["image_path"]), level=d["level"], answered=attempt is not None)
+                    image=url_for("static", filename=d["image_path"]), answered=attempt is not None)
         if attempt is not None:
             data.update(daily_result(conn, d, attempt))
     return no_store(jsonify(data))
@@ -8310,7 +8240,6 @@ def admin_questions():
     with db() as conn:
         rows = conn.execute(f"""
             SELECT q.id AS question_id, q.subject, q.chapter, q.grade, q.image_path, q.correct_option,
-                   q.answer_type, q.level,
                    COUNT(*)                     AS reports,
                    COUNT(DISTINCT r.username)   AS reporters,
                    SUM(r.status = 'new')        AS unreviewed,
@@ -8327,7 +8256,6 @@ def admin_questions():
             "questions": one("SELECT COUNT(DISTINCT question_id) FROM question_reports"),
             "all": one("SELECT COUNT(*) FROM question_reports"),
         }
-    rows = [dict(r, key_text=advanced.pretty_key(r["answer_type"], r["correct_option"])) for r in rows]
     return render_template("admin_questions.html", rows=rows, summary=summary,
                            status=status, statuses=FLAG_STATUSES)
 
@@ -8358,35 +8286,23 @@ def admin_question_answer(qid):
     """Fix a wrong answer key. Refused while the question is in a duel that is still playing,
     because the reveal reads correct_option live and a change would move the point."""
     verify_csrf()
+    opt = request.form.get("correct_option", "").lower()
+    if opt not in ("a", "b", "c", "d"):
+        abort(400)
     with db() as conn:
-        q = conn.execute("SELECT correct_option, answer_type FROM questions WHERE id = ?", (qid,)).fetchone()
+        q = conn.execute("SELECT correct_option FROM questions WHERE id = ?", (qid,)).fetchone()
         if q is None:
             abort(404)
-        atype = request.form.get("answer_type") or q["answer_type"]
-        text = request.form.get("answer")
-        if text is None:                                   # the old form: one radio button, a to d
-            text = request.form.get("correct_option", "")
-        try:
-            key = advanced.clean_key(atype, text)
-        except ValueError as e:
-            flash(f"Question {qid}: {e}. Examples: B, A or B, A C D, 8, 1.70 to 1.75.")
-            return redirect(url_for("admin_questions", status=request.args.get("status", "new")))
         busy = conn.execute("SELECT 1 FROM lobbies WHERE status = 'playing' "
                             f"AND ? IN ({QUESTION_COLS}) LIMIT 1", (qid,)).fetchone()
-        daily = conn.execute("SELECT 1 FROM daily_challenges WHERE question_id = ? AND day >= ?",
-                             (qid, datetime.now(IST).date().isoformat())).fetchone()
-        now_plain = atype == "single" and len(key) == 1
         if busy:
             flash(f"Question {qid} is in a duel that is still playing. Try again after it ends.")
-        elif daily and not now_plain:
-            flash(f"Question {qid} is today's (or a future) daily challenge, which only takes a single A-D answer.")
-        elif q["correct_option"] == key and q["answer_type"] == atype:
-            flash(f"Question {qid} already has answer {advanced.pretty_key(atype, key)}.")
+        elif q["correct_option"] == opt:
+            flash(f"Question {qid} already has answer {opt.upper()}.")
         else:
-            conn.execute("UPDATE questions SET correct_option = ?, answer_type = ? WHERE id = ?", (key, atype, qid))
-            log_admin(conn, "fix_question_answer", str(qid), f"{q['answer_type']} {q['correct_option']} -> {atype} {key}")
-            flash(f"Question {qid}: answer changed from {advanced.pretty_key(q['answer_type'], q['correct_option'])} "
-                  f"to {advanced.pretty_key(atype, key)}.")
+            conn.execute("UPDATE questions SET correct_option = ? WHERE id = ?", (opt, qid))
+            log_admin(conn, "fix_question_answer", str(qid), f"{q['correct_option']} -> {opt}")
+            flash(f"Question {qid}: answer changed from {q['correct_option'].upper()} to {opt.upper()}.")
     return redirect(url_for("admin_questions", status=request.args.get("status", "new")))
 
 
@@ -8661,7 +8577,7 @@ def duel_detail(conn, lobby_id):
         for i in range(1, min(d["cur_q"], MAX_SLOTS) + 1):
             if d[f"q{i}_id"] is None:
                 continue
-            q = conn.execute("SELECT image_path, correct_option, answer_type FROM questions WHERE id = ?",
+            q = conn.execute("SELECT image_path, correct_option FROM questions WHERE id = ?",
                              (d[f"q{i}_id"],)).fetchone()
             answers = conn.execute(
                 """SELECT a.username, a.choice, a.is_correct, t.seconds
@@ -8671,10 +8587,8 @@ def duel_detail(conn, lobby_id):
                 (lobby_id, i)).fetchall()
             out["questions"].append({
                 "slot": i, "image": q["image_path"] if q else None,
-                "correct": advanced.pretty_key(q["answer_type"], q["correct_option"]) if q else None,
-                "winner": d[f"w{i}_id"], "skipped": bool(d[f"sk{i}"]),
-                "answers": [dict(a, choice=advanced.pretty_choice(q["answer_type"] if q else "single", a["choice"]))
-                            for a in answers]})
+                "correct": q["correct_option"].upper() if q else None,
+                "winner": d[f"w{i}_id"], "skipped": bool(d[f"sk{i}"]), "answers": answers})
     else:
         out.update(code=rec["code"], host=rec["host"], guest=rec["guest"], subject=rec["subject"],
                    syllabus=rec["syllabus"], num_questions=rec["num_questions"], status="finished",

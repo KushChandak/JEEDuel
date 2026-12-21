@@ -28,6 +28,8 @@
   function close() {
     root.hidden = true;
     document.body.style.overflow = "";
+    // onboarding is done: static/js/pwa.js may now offer "Install JEE Duels" (once)
+    window.jdInstall && jdInstall.ready("onboarding");
   }
 
   root.querySelectorAll(".wl-choices").forEach(function (group) {
