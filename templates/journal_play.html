@@ -1,0 +1,55 @@
+<!DOCTYPE html><html lang="en" data-theme="{{ theme }}"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Journal question</title>{% include "_pwa_head.html" %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/game.css') }}?v=4">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/adv-answer.css') }}?v=1">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/journal.css') }}?v=5">
+<script src="{{ url_for('static', filename='js/grid-bg.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/adv-answer.js') }}?v=1"></script>
+<script src="{{ url_for('static', filename='js/journal-zoom.js') }}?v=1"></script></head><body>
+{% include "_nav.html" %}
+{% with tab = 'journal' %}{% include "_notebook_tabs.html" %}{% endwith %}
+<main class="stage qplay">
+  <div class="qmeta"><b>Class {{ q.grade }} · {{ q.subject }} · {{ q.chapter }}</b><span><span class="tag">{{ q.difficulty }}</span><span class="tag" id="streak"></span></span></div>
+  <div class="board"><div class="zv" id="zv"><img id="qimg" alt="Your question" draggable="false"><span class="hintbar" id="zh">Scroll to zoom · drag to move · double-click to reset</span></div></div>
+  {% if q.note %}<p class="qnote"><small>Your note</small>{{ q.note }}</p>{% endif %}
+  <p id="hint" class="adv-hint"></p>
+  <div class="options" id="opts" role="group" aria-label="Answer options" hidden>
+    <button class="opt" data-choice="a" type="button" aria-pressed="false">A</button>
+    <button class="opt" data-choice="b" type="button" aria-pressed="false">B</button>
+    <button class="opt" data-choice="c" type="button" aria-pressed="false">C</button>
+    <button class="opt" data-choice="d" type="button" aria-pressed="false">D</button>
+  </div>
+  <p id="fb" class="feedback" aria-live="polite"></p>
+  <div class="qbtns">
+    <button id="submit" class="btn" type="button" disabled hidden>Submit answer</button>
+    <button id="again" class="btn" type="button" hidden>Try again</button>
+    <a class="btn ghost" href="{{ url_for('journal') }}">Back to journal</a>
+  </div>
+</main>
+<script>
+const q={{ q|tojson }},token={{ csrf_token()|tojson }},$=id=>document.getElementById(id),opts=[...document.querySelectorAll(".opt")],type=q.answer_type;
+let pick="",done=false,pad;
+const zoom=JZoom($("zv"),$("qimg"));
+$("qimg").onload=()=>{zoom.setImage($("qimg").naturalWidth,$("qimg").naturalHeight);setTimeout(()=>$("zh").style.opacity=0,3500)};
+$("qimg").src=`/api/journal/${q.id}/full`;addEventListener("resize",()=>zoom.resized());
+function streak(n){$("streak").textContent=(n>=3?"Mastered · ":"")+"Streak "+Math.min(n,3)+"/3"}streak(q.streak);
+function mark(){opts.forEach(o=>{const on=pick.includes(o.dataset.choice);o.setAttribute("aria-pressed",on);o.classList.toggle("selected",on)});$("submit").disabled=!pick}
+if(!type){$("fb").textContent="No answer was saved for this question, so it is view only."}
+else{
+ $("submit").hidden=false;$("hint").textContent=AdvAnswer.hint(type);
+ if(type==="numerical"){pad=AdvAnswer.keypad($("opts"),{onChange:v=>{pick=v;$("submit").disabled=!v}});pad.update({show:true,value:"",enabled:true})}
+ else $("opts").hidden=false;
+}
+opts.forEach(o=>o.onclick=()=>{if(done)return;const c=o.dataset.choice;pick=type==="multiple"?(AdvAnswer.toggleLetter(pick,c)||""):c;mark()});
+addEventListener("keydown",e=>{if(done||e.ctrlKey||e.metaKey||e.altKey||!type||type==="numerical")return;const k=e.key.toLowerCase();if("abcd".includes(k)&&k.length===1)opts.find(o=>o.dataset.choice===k).click();else if(e.key==="Enter"&&pick)$("submit").click()});
+$("submit").onclick=async()=>{
+ if(done||!pick)return;done=true;$("submit").disabled=true;
+ let r;try{const res=await fetch(`/api/journal/${q.id}`,{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":token},body:JSON.stringify({answer:pick})});r=await res.json();if(!res.ok)throw r.error}catch(err){done=false;$("submit").disabled=false;$("fb").className="feedback bad";$("fb").textContent=typeof err==="string"?err:"Could not submit, try again";return}
+ opts.forEach(o=>{const c=o.dataset.choice;o.disabled=true;o.classList.remove("selected");o.setAttribute("aria-pressed","false");o.classList.toggle("correct",r.answer.includes(c));o.classList.toggle("wrong",pick.includes(c)&&!r.answer.includes(c))});
+ const shown=type==="numerical"?r.answer:r.answer.toUpperCase().split("").join(", ");
+ if(type==="numerical")pad.update({show:true,enabled:false,result:r.correct?"correct":"wrong",note:r.correct?"":"Answer: "+r.answer});
+ $("fb").className="feedback "+(r.correct?"good":"bad");$("fb").textContent=r.correct?"Correct!":"Wrong. Correct answer: "+shown;
+ streak(r.streak);$("submit").hidden=true;$("again").hidden=false;$("hint").textContent="";
+};
+$("again").onclick=()=>{done=false;pick="";$("fb").textContent="";$("fb").className="feedback";$("again").hidden=true;$("submit").hidden=false;$("submit").disabled=true;$("hint").textContent=AdvAnswer.hint(type);
+ opts.forEach(o=>{o.disabled=false;o.classList.remove("correct","wrong")});mark();if(pad)pad.update({show:true,value:"",enabled:true,result:"",note:""})};
+</script></body></html>

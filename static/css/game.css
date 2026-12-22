@@ -1973,3 +1973,4 @@ body.rg-lock:not(.promo-open) .el-icon:not(.rank-gallery .el-icon), body.rg-lock
 .rv-numbox.correct { background: var(--good); border-color: var(--good); color: var(--bg); }
 .rv-numbox.wrong { background: var(--bad); border-color: var(--bad); color: var(--bg); }
 .rv-numbox.none { color: var(--muted); }
+html { scrollbar-gutter: stable; }

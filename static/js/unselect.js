@@ -13,7 +13,7 @@
     if (!el || !el.closest) return null;
     var label = el.closest("label");
     var input = label ? label.control : el;
-    return input && input.type === "radio" && input.closest(GROUPS) ? input : null;
+    return input && input.type === "radio" && input.closest(GROUPS) && !input.closest("[data-keep]") ? input : null;
   }
   function remember(e) {
     var input = radioFor(e.target);

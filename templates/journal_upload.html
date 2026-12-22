@@ -1,0 +1,107 @@
+<!DOCTYPE html><html lang="en" data-theme="{{ theme }}"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Upload question</title>{% include "_pwa_head.html" %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/game.css') }}?v=4">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/duel-setup.css') }}?v=2">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/chapter-picker.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/journal.css') }}?v=5">
+<script src="{{ url_for('static', filename='js/grid-bg.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/journal-zoom.js') }}?v=1"></script>
+<script src="{{ url_for('static', filename='js/journal-picker.js') }}?v=1"></script></head><body>
+{% include "_nav.html" %}
+{% with tab = 'journal' %}{% include "_notebook_tabs.html" %}{% endwith %}
+<main class="jwrap jf">
+<header class="jhead"><div><h1>Upload question</h1><p class="subtitle">Frame the question, tell us what it is, and practice it later.</p></div>
+<a class="btn ghost" href="{{ url_for('journal') }}">Cancel</a></header>
+
+<section class="jcard"><h2>1 · Picture</h2>
+ <label class="drop" id="drop" tabindex="0"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg><b>Drop, paste or choose an image</b><span>You can also paste with Ctrl+V.</span><input id="file" type="file" accept="image/*" hidden></label>
+ <div id="editor" hidden>
+  <div class="zv" id="zv"><img id="pic" alt="" draggable="false"><span class="hintbar" id="zh">Scroll to zoom · drag to move · what you see is what gets saved</span></div>
+  <div class="grip" id="grip" title="Drag to change the frame height"><i></i></div>
+  <div class="tools"><span>Double-click to fit the whole picture.</span><button type="button" class="btn ghost" id="swap" style="min-height:36px;padding:0 14px">Choose another image</button></div>
+ </div>
+</section>
+
+<section class="jcard"><h2>2 · What is it?</h2>
+ <h2 class="sub">Class</h2><div class="ds-seg" id="gradeSeg" data-keep role="radiogroup" aria-label="Class"></div>
+ <h2 class="sub">Subject</h2><div class="ds-seg" id="subjSeg" data-keep role="radiogroup" aria-label="Subject"></div>
+ <h2 class="sub">Chapter</h2><div id="chapterPicker"></div>
+ <h2 class="sub">Difficulty</h2><div class="chips" id="diff"><button type="button" class="chip" data-v="Hard" aria-pressed="false">Hard</button><button type="button" class="chip" data-v="Tricky" aria-pressed="false">Tricky</button><button type="button" class="chip" data-v="Lengthy" aria-pressed="false">Lengthy</button></div>
+ <h2 class="sub">Note (optional)</h2><textarea id="note" maxlength="300" placeholder="Add a note"></textarea><p class="count"><span id="cnt">0</span>/300</p>
+</section>
+
+<section class="jcard"><h2>3 · Answer</h2>
+ <div class="chips" id="kind"><button type="button" class="chip" data-v="" aria-pressed="true">No answer</button><button type="button" class="chip" data-v="single" aria-pressed="false">Single correct</button><button type="button" class="chip" data-v="multiple" aria-pressed="false">Multiple correct</button><button type="button" class="chip" data-v="numerical" aria-pressed="false">Numerical</button></div>
+ <p class="subtitle" id="ahint" style="text-align:left;margin:10px 0 0">Without an answer you can only view the question, not practise it.</p>
+ <div class="abox" id="abox" hidden><button class="opt" data-c="a" type="button" aria-pressed="false">A</button><button class="opt" data-c="b" type="button" aria-pressed="false">B</button><button class="opt" data-c="c" type="button" aria-pressed="false">C</button><button class="opt" data-c="d" type="button" aria-pressed="false">D</button></div>
+ <input type="text" id="num" inputmode="decimal" placeholder="Numerical answer, e.g. -1.5" autocomplete="off" hidden style="margin-top:12px">
+</section>
+
+<p class="ferr" id="err" role="alert"></p>
+<div class="save"><button class="btn" id="save" type="button">Save question</button></div>
+</main>
+<script>
+const $=id=>document.getElementById(id),token={{ csrf_token()|tojson }};
+let data,bmp,kind="",letters="",diff="";
+const zv=$("zv"),zoom=JZoom(zv,$("pic"),{minK:.4});
+zv.style.height=Math.round(Math.min(560,innerHeight*.6))+"px";
+/* image in */
+async function take(file){
+ if(!file||!file.type.startsWith("image/"))return;
+ try{bmp=await createImageBitmap(file)}catch{$("err").textContent="Cannot read that image";return}
+ $("err").textContent="";const pic=$("pic");pic.onload=()=>{$("drop").hidden=true;$("editor").hidden=false;zoom.setImage(bmp.width,bmp.height);$("zh").style.opacity=1;setTimeout(()=>$("zh").style.opacity=0,4000)};
+ pic.src=URL.createObjectURL(file);
+}
+$("file").onchange=e=>take(e.target.files[0]);$("swap").onclick=()=>$("file").click();
+$("drop").onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();$("file").click()}};
+addEventListener("paste",e=>take([...e.clipboardData.files][0]));
+addEventListener("dragover",e=>{e.preventDefault();$("drop").classList.add("over")});addEventListener("dragleave",()=>$("drop").classList.remove("over"));
+addEventListener("drop",e=>{e.preventDefault();$("drop").classList.remove("over");take(e.dataTransfer.files[0])});
+/* frame height grip */
+let gy=null,gh=0;const grip=$("grip");
+grip.onpointerdown=e=>{gy=e.clientY;gh=zv.clientHeight;grip.setPointerCapture(e.pointerId)};
+grip.onpointermove=e=>{if(gy===null)return;zv.style.height=Math.max(220,Math.min(innerHeight*.9,gh+e.clientY-gy))+"px";zoom.resized()};
+grip.onpointerup=grip.onpointercancel=()=>gy=null;
+addEventListener("resize",()=>zoom.resized());
+/* form */
+const uniq=a=>[...new Set(a)],pretty=v=>String(v).replace(/_/g," ").replace(/(^|\s)(\S)/g,(m,a,c)=>a+c.toUpperCase());
+let grade="",subject="";const picker=JPicker($("chapterPicker"));
+function seg(box,name,vals,label,on){
+ box.style.setProperty("--n",vals.length);box.classList.remove("bad");
+ box.innerHTML='<span class="ds-seg-thumb" aria-hidden="true"></span>'+vals.map((v,i)=>`<input type="radio" name="${name}" id="${name}${i}" value="${v}"><label for="${name}${i}">${label(v)}</label>`).join("");
+ box.querySelectorAll("input").forEach(r=>r.onchange=()=>{box.classList.remove("bad");on(r.value)});
+}
+const sync=()=>grade&&subject?picker.set(data.chapters.filter(c=>c[0]==grade&&c[1]==subject).map(c=>c[2])):picker.reset();
+fetch("/api/journal").then(r=>r.json()).then(d=>{data=d;
+ seg($("gradeSeg"),"grade",uniq(d.chapters.map(c=>c[0])),v=>v+"th",v=>{grade=v;sync()});
+ seg($("subjSeg"),"subj",uniq(d.chapters.map(c=>c[1])),pretty,v=>{subject=v;sync()})});
+function chips(box,fn){box.querySelectorAll(".chip").forEach(b=>b.onclick=()=>{box.querySelectorAll(".chip").forEach(x=>x.setAttribute("aria-pressed",x===b));fn(b.dataset.v)})}
+chips($("diff"),v=>diff=v);
+const hints={"":"Without an answer you can only view the question, not practice it.",single:"Tap the one correct option.",multiple:"Tap every correct option.",numerical:"Type the number. Decimals and minus are fine."};
+chips($("kind"),v=>{kind=v;letters="";document.querySelectorAll("#abox .opt").forEach(o=>o.setAttribute("aria-pressed","false"));$("num").value="";$("abox").hidden=!(v==="single"||v==="multiple");$("num").hidden=v!=="numerical";$("ahint").textContent=hints[v]});
+document.querySelectorAll("#abox .opt").forEach(o=>o.onclick=()=>{const c=o.dataset.c;letters=kind==="multiple"?(letters.includes(c)?letters.replace(c,""):[...letters+c].sort().join("")):c;document.querySelectorAll("#abox .opt").forEach(x=>x.setAttribute("aria-pressed",letters.includes(x.dataset.c)))});
+$("note").oninput=()=>$("cnt").textContent=$("note").value.length;
+/* save: render exactly the framed area */
+function render(){
+ const st=zoom.state(),k=Math.min(Math.max(1/st.s,1),3200/Math.max(st.W,st.H)),c=document.createElement("canvas");
+ c.width=Math.round(st.W*k);c.height=Math.round(st.H*k);const x=c.getContext("2d");
+ x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.imageSmoothingQuality="high";x.scale(k,k);x.drawImage(bmp,st.tx,st.ty,st.iw*st.s,st.ih*st.s);return c;
+}
+const blob=(c,t,q)=>new Promise(r=>c.toBlob(r,t,q));
+$("save").onclick=async()=>{
+ const err=(m,el)=>{$("err").textContent=m;if(el)el.classList.add("bad");(el||$("err")).scrollIntoView({block:"center",behavior:"smooth"})};
+ if(!bmp)return err("Add a picture of the question first",$("drop").hidden?$("editor"):$("drop"));
+ if(!grade)return err("Pick the class (11th or 12th)",$("gradeSeg"));
+ if(!subject)return err("Pick the subject",$("subjSeg"));
+ if(!picker.get())return err("Pick the chapter",$("chapterPicker").firstChild);
+ if(!diff)return err("Pick a difficulty",$("diff"));
+ let ans="";if(kind==="single"||kind==="multiple"){ans=letters;if(!ans)return err("Tap the correct option"+(kind==="multiple"?"s":""),$("abox"))}
+ else if(kind==="numerical"){ans=$("num").value.trim();if(!ans)return err("Type the numerical answer",$("num"))}
+ $("save").disabled=true;$("err").textContent="";document.querySelectorAll(".bad").forEach(x=>x.classList.remove("bad"));
+ try{
+  const c=render();let b=await blob(c,"image/png"),name="q.png";if(!b||b.size>18e6){b=await blob(c,"image/jpeg",.92);name="q.jpg"}
+  const d=new FormData();d.set("image",b,name);d.set("grade",grade);d.set("subject",subject);d.set("chapter",picker.get());d.set("difficulty",diff);d.set("note",$("note").value.trim());d.set("answer_type",kind);d.set("answer",ans.toLowerCase());
+  const r=await fetch("/api/journal",{method:"POST",headers:{"X-CSRF-Token":token},body:d}),j=await r.json().catch(()=>({error:"Upload failed"}));
+  if(!r.ok)throw j.error;location.href="/notebook/journal";
+ }catch(e){$("save").disabled=false;err(typeof e==="string"?e:"Upload failed, try again")}
+};
+</script></body></html>

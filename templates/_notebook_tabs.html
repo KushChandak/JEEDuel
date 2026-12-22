@@ -1,0 +1,5 @@
+{# Notebook / Journal switch, same pills as the leaderboard. Include with {% with tab = 'notebook' %} or 'journal'. #}
+<nav class="tabs nb-tabs" aria-label="Notebook views">
+  <a href="{{ url_for('notebook_page') }}"{% if tab == 'notebook' %} class="current" aria-current="page"{% endif %}>Notebook</a>
+  <a href="{{ url_for('journal') }}"{% if tab == 'journal' %} class="current" aria-current="page"{% endif %}>Journal</a>
+</nav>
