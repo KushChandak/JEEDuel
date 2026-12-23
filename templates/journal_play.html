@@ -4,7 +4,7 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/journal.css') }}?v=5">
 <script src="{{ url_for('static', filename='js/grid-bg.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/adv-answer.js') }}?v=1"></script>
-<script src="{{ url_for('static', filename='js/journal-zoom.js') }}?v=1"></script></head><body>
+<script src="{{ url_for('static', filename='js/journal-zoom.js') }}?v=3"></script></head><body>
 {% include "_nav.html" %}
 {% with tab = 'journal' %}{% include "_notebook_tabs.html" %}{% endwith %}
 <main class="stage qplay">
@@ -28,9 +28,11 @@
 <script>
 const q={{ q|tojson }},token={{ csrf_token()|tojson }},$=id=>document.getElementById(id),opts=[...document.querySelectorAll(".opt")],type=q.answer_type;
 let pick="",done=false,pad;
-const zoom=JZoom($("zv"),$("qimg"));
-$("qimg").onload=()=>{zoom.setImage($("qimg").naturalWidth,$("qimg").naturalHeight);setTimeout(()=>$("zh").style.opacity=0,3500)};
-$("qimg").src=`/api/journal/${q.id}/full`;addEventListener("resize",()=>zoom.resized());
+const zoom=JZoom($("zv"),$("qimg"),{scrollWhenFit:true});
+function frame(){const i=$("qimg");if(!i.naturalWidth)return;$("zv").style.height=Math.round(Math.max(140,Math.min($("zv").clientWidth*i.naturalHeight/i.naturalWidth,innerHeight*.58)))+"px"}
+$("qimg").onerror=()=>{$("zh").style.opacity=1;$("zh").textContent="This picture could not be loaded"};
+$("qimg").onload=()=>{frame();zoom.setImage($("qimg").naturalWidth,$("qimg").naturalHeight);setTimeout(()=>$("zh").style.opacity=0,3500)};
+$("qimg").src=`/api/journal/${q.id}/full`;addEventListener("resize",()=>{frame();zoom.resized()});
 function streak(n){$("streak").textContent=(n>=3?"Mastered · ":"")+"Streak "+Math.min(n,3)+"/3"}streak(q.streak);
 function mark(){opts.forEach(o=>{const on=pick.includes(o.dataset.choice);o.setAttribute("aria-pressed",on);o.classList.toggle("selected",on)});$("submit").disabled=!pick}
 if(!type){$("fb").textContent="No answer was saved for this question, so it is view only."}

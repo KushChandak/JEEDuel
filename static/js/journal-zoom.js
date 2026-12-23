@@ -9,16 +9,17 @@ function JZoom(zv, img, o) {
     tx = w <= W() ? Math.min(Math.max(tx, 0), W() - w) : Math.min(0, Math.max(tx, W() - w));
     ty = h <= H() ? Math.min(Math.max(ty, 0), H() - h) : Math.min(0, Math.max(ty, H() - h));
   }
-  function apply() { clamp(); img.style.transform = "translate(" + tx + "px," + ty + "px) scale(" + s + ")"; if (o.onChange) o.onChange(); }
-  function limits() { fitS = Math.min(W() / iw, H() / ih); return [fitS * minK, Math.max(fitS * 14, 4)]; }
-  function fit() { if (!iw) return; limits(); s = fitS; tx = (W() - iw * s) / 2; ty = (H() - ih * s) / 2; apply(); }
+  function apply() { clamp(); if (o.scrollWhenFit) zv.style.touchAction = s > fitS * 1.02 ? "none" : "pan-y"; img.style.transform = "translate(" + tx + "px," + ty + "px) scale(" + s + ")"; if (o.onChange) o.onChange(); }
+  function limits() { fitS = Math.min(W() / iw, H() / ih); return [fitS * minK, Math.max(fitS * 8, 3)]; }
+  function fit() { if (!iw || !W() || !H()) return; limits(); s = fitS; tx = (W() - iw * s) / 2; ty = (H() - ih * s) / 2; apply(); }
   function zoomAt(k, cx, cy) {
     var l = limits(), ns = Math.min(l[1], Math.max(l[0], s * k)); k = ns / s;
     tx = cx - (cx - tx) * k; ty = cy - (cy - ty) * k; s = ns; apply();
   }
   zv.addEventListener("wheel", function (e) {
-    e.preventDefault(); var r = zv.getBoundingClientRect();
-    zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0016)), e.clientX - r.left, e.clientY - r.top);
+    e.preventDefault(); var r = zv.getBoundingClientRect(),
+        d = Math.max(-120, Math.min(120, e.deltaY * (e.deltaMode === 1 ? 16 : 1)));   /* capped: one flick never jumps far */
+    zoomAt(Math.exp(-d * (e.ctrlKey ? 0.006 : 0.0009)), e.clientX - r.left, e.clientY - r.top);
   }, { passive: false });
   zv.addEventListener("pointerdown", function (e) {
     P.set(e.pointerId, { x: e.clientX, y: e.clientY }); zv.setPointerCapture(e.pointerId); zv.classList.add("drag");
@@ -38,7 +39,10 @@ function JZoom(zv, img, o) {
   zv.addEventListener("pointerup", up); zv.addEventListener("pointercancel", up);
   zv.addEventListener("dblclick", fit);
   return {
-    setImage: function (w, h) { iw = w; ih = h; fit(); },
+    setImage: function (w, h) {
+      iw = w; ih = h;   /* pin the real pixel size so page CSS (max-width, width:100%) can never rescale the picture under the maths */
+      img.style.width = w + "px"; img.style.height = h + "px"; img.style.maxWidth = "none"; img.style.maxHeight = "none"; fit();
+    },
     fit: fit,
     resized: function () { if (!iw) return; var was = fitS; limits(); if (Math.abs(s - was) < 1e-6) fit(); else apply(); },
     state: function () { return { s: s, tx: tx, ty: ty, iw: iw, ih: ih, W: W(), H: H() }; }

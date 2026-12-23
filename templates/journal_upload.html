@@ -4,12 +4,12 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/chapter-picker.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/journal.css') }}?v=5">
 <script src="{{ url_for('static', filename='js/grid-bg.js') }}" defer></script>
-<script src="{{ url_for('static', filename='js/journal-zoom.js') }}?v=1"></script>
+<script src="{{ url_for('static', filename='js/journal-zoom.js') }}?v=3"></script>
 <script src="{{ url_for('static', filename='js/journal-picker.js') }}?v=1"></script></head><body>
 {% include "_nav.html" %}
 {% with tab = 'journal' %}{% include "_notebook_tabs.html" %}{% endwith %}
 <main class="jwrap jf">
-<header class="jhead"><div><h1>Upload question</h1><p class="subtitle">Frame the question, tell us what it is, and practice it later.</p></div>
+<header class="jhead"><div><h1>Upload question</h1><p class="subtitle">Frame the question, tell us what it is, and practise it later.</p></div>
 <a class="btn ghost" href="{{ url_for('journal') }}">Cancel</a></header>
 
 <section class="jcard"><h2>1 · Picture</h2>
@@ -26,7 +26,7 @@
  <h2 class="sub">Subject</h2><div class="ds-seg" id="subjSeg" data-keep role="radiogroup" aria-label="Subject"></div>
  <h2 class="sub">Chapter</h2><div id="chapterPicker"></div>
  <h2 class="sub">Difficulty</h2><div class="chips" id="diff"><button type="button" class="chip" data-v="Hard" aria-pressed="false">Hard</button><button type="button" class="chip" data-v="Tricky" aria-pressed="false">Tricky</button><button type="button" class="chip" data-v="Lengthy" aria-pressed="false">Lengthy</button></div>
- <h2 class="sub">Note (optional)</h2><textarea id="note" maxlength="300" placeholder="Add a note"></textarea><p class="count"><span id="cnt">0</span>/300</p>
+ <h2 class="sub">Note (optional)</h2><textarea id="note" maxlength="300" placeholder="What should you remember about this one?"></textarea><p class="count"><span id="cnt">0</span>/300</p>
 </section>
 
 <section class="jcard"><h2>3 · Answer</h2>
@@ -41,21 +41,24 @@
 </main>
 <script>
 const $=id=>document.getElementById(id),token={{ csrf_token()|tojson }};
-let data,bmp,kind="",letters="",diff="";
+let data,ready=false,kind="",letters="",diff="",blobUrl="";
 const zv=$("zv"),zoom=JZoom(zv,$("pic"),{minK:.4});
 zv.style.height=Math.round(Math.min(560,innerHeight*.6))+"px";
 /* image in */
-async function take(file){
+/* the <img> is both what you see and what gets drawn on save, so rotation (EXIF) and size can never disagree */
+function take(file){
  if(!file||!file.type.startsWith("image/"))return;
- try{bmp=await createImageBitmap(file)}catch{$("err").textContent="Cannot read that image";return}
- $("err").textContent="";const pic=$("pic");pic.onload=()=>{$("drop").hidden=true;$("editor").hidden=false;zoom.setImage(bmp.width,bmp.height);$("zh").style.opacity=1;setTimeout(()=>$("zh").style.opacity=0,4000)};
- pic.src=URL.createObjectURL(file);
+ const pic=$("pic");
+ pic.onerror=()=>{$("err").textContent="Cannot read that image (try a PNG or JPG)"};
+ pic.onload=()=>{$("err").textContent="";ready=true;$("drop").hidden=true;$("editor").hidden=false;zoom.setImage(pic.naturalWidth,pic.naturalHeight);$("zh").style.opacity=1;setTimeout(()=>$("zh").style.opacity=0,4000)};
+ if(blobUrl)URL.revokeObjectURL(blobUrl);blobUrl=URL.createObjectURL(file);pic.src=blobUrl;
 }
-$("file").onchange=e=>take(e.target.files[0]);$("swap").onclick=()=>$("file").click();
+$("file").onchange=e=>{take(e.target.files[0]);e.target.value=""};$("swap").onclick=()=>$("file").click();
 $("drop").onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();$("file").click()}};
 addEventListener("paste",e=>take([...e.clipboardData.files][0]));
-addEventListener("dragover",e=>{e.preventDefault();$("drop").classList.add("over")});addEventListener("dragleave",()=>$("drop").classList.remove("over"));
-addEventListener("drop",e=>{e.preventDefault();$("drop").classList.remove("over");take(e.dataTransfer.files[0])});
+const hasFile=e=>[...(e.dataTransfer?.types||[])].includes("Files");
+addEventListener("dragover",e=>{if(!hasFile(e))return;e.preventDefault();$("drop").classList.add("over")});addEventListener("dragleave",()=>$("drop").classList.remove("over"));
+addEventListener("drop",e=>{if(!hasFile(e))return;e.preventDefault();$("drop").classList.remove("over");take(e.dataTransfer.files[0])});
 /* frame height grip */
 let gy=null,gh=0;const grip=$("grip");
 grip.onpointerdown=e=>{gy=e.clientY;gh=zv.clientHeight;grip.setPointerCapture(e.pointerId)};
@@ -76,7 +79,7 @@ fetch("/api/journal").then(r=>r.json()).then(d=>{data=d;
  seg($("subjSeg"),"subj",uniq(d.chapters.map(c=>c[1])),pretty,v=>{subject=v;sync()})});
 function chips(box,fn){box.querySelectorAll(".chip").forEach(b=>b.onclick=()=>{box.querySelectorAll(".chip").forEach(x=>x.setAttribute("aria-pressed",x===b));fn(b.dataset.v)})}
 chips($("diff"),v=>diff=v);
-const hints={"":"Without an answer you can only view the question, not practice it.",single:"Tap the one correct option.",multiple:"Tap every correct option.",numerical:"Type the number. Decimals and minus are fine."};
+const hints={"":"Without an answer you can only view the question, not practise it.",single:"Tap the one correct option.",multiple:"Tap every correct option.",numerical:"Type the number. Decimals and minus are fine."};
 chips($("kind"),v=>{kind=v;letters="";document.querySelectorAll("#abox .opt").forEach(o=>o.setAttribute("aria-pressed","false"));$("num").value="";$("abox").hidden=!(v==="single"||v==="multiple");$("num").hidden=v!=="numerical";$("ahint").textContent=hints[v]});
 document.querySelectorAll("#abox .opt").forEach(o=>o.onclick=()=>{const c=o.dataset.c;letters=kind==="multiple"?(letters.includes(c)?letters.replace(c,""):[...letters+c].sort().join("")):c;document.querySelectorAll("#abox .opt").forEach(x=>x.setAttribute("aria-pressed",letters.includes(x.dataset.c)))});
 $("note").oninput=()=>$("cnt").textContent=$("note").value.length;
@@ -84,12 +87,12 @@ $("note").oninput=()=>$("cnt").textContent=$("note").value.length;
 function render(){
  const st=zoom.state(),k=Math.min(Math.max(1/st.s,1),3200/Math.max(st.W,st.H)),c=document.createElement("canvas");
  c.width=Math.round(st.W*k);c.height=Math.round(st.H*k);const x=c.getContext("2d");
- x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.imageSmoothingQuality="high";x.scale(k,k);x.drawImage(bmp,st.tx,st.ty,st.iw*st.s,st.ih*st.s);return c;
+ x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.imageSmoothingQuality="high";x.scale(k,k);x.drawImage($("pic"),st.tx,st.ty,st.iw*st.s,st.ih*st.s);return c;
 }
 const blob=(c,t,q)=>new Promise(r=>c.toBlob(r,t,q));
 $("save").onclick=async()=>{
  const err=(m,el)=>{$("err").textContent=m;if(el)el.classList.add("bad");(el||$("err")).scrollIntoView({block:"center",behavior:"smooth"})};
- if(!bmp)return err("Add a picture of the question first",$("drop").hidden?$("editor"):$("drop"));
+ if(!ready)return err("Add a picture of the question first",$("drop").hidden?$("editor"):$("drop"));
  if(!grade)return err("Pick the class (11th or 12th)",$("gradeSeg"));
  if(!subject)return err("Pick the subject",$("subjSeg"));
  if(!picker.get())return err("Pick the chapter",$("chapterPicker").firstChild);
