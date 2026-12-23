@@ -1,0 +1,30 @@
+<!DOCTYPE html><html lang="en" data-theme="{{ theme }}"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Journal</title>{% include "_pwa_head.html" %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/game.css') }}?v=4">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/journal.css') }}?v=5">
+<script src="{{ url_for('static',filename='js/grid-bg.js') }}" defer></script></head><body>
+{% include "_nav.html" %}
+{% with tab = 'journal' %}{% include "_notebook_tabs.html" %}{% endwith %}
+<main class="jwrap">
+<header class="jhead"><div><h1>Journal</h1><p class="subtitle">Your own uploaded questions, practised like a duel.</p></div>
+<a class="btn" href="{{ url_for('journal_upload') }}">+ Upload question</a></header>
+<dialog id="ask" class="ask" aria-labelledby="askT"><h2 id="askT">Delete this question?</h2><p>This can't be undone.</p><div class="askb"><button type="button" class="btn ghost" id="askNo">Cancel</button><button type="button" class="btn danger" id="askYes">Delete</button></div></dialog>
+<div id="list"><p class="subtitle">Loading...</p></div></main>
+<script>
+const token={{ csrf_token()|tojson }},list=document.getElementById("list");
+function el(t,x,c){const e=document.createElement(t);if(x)e.textContent=x;if(c)e.className=c;return e}
+const dlg=document.getElementById("ask");
+function ask(){return new Promise(res=>{const end=v=>{dlg.close();res(v)};document.getElementById("askYes").onclick=()=>end(true);document.getElementById("askNo").onclick=()=>end(false);dlg.oncancel=e=>{e.preventDefault();end(false)};dlg.onclick=e=>{if(e.target===dlg)end(false)};dlg.showModal();document.getElementById("askNo").focus()})}
+const pretty=v=>String(v).replace(/_/g," ").replace(/(^|\s)(\S)/g,(m,a,c)=>a+c.toUpperCase());
+async function load(){
+ const r=await fetch("/api/journal"),d=await r.json();
+ if(!d.entries.length){list.replaceChildren(el("div","No questions yet. Upload a photo of one you want to master.","empty"));return}
+ list.replaceChildren(...d.entries.map(q=>{
+  const row=el("div","","row"),th=el("a","","thumb"),img=new Image();img.src=`/api/journal/${q.id}/thumb`;img.alt="";th.href=`/notebook/journal/${q.id}`;th.append(img);
+  const b=el("div","","body"),meta=el("p","","meta");
+  meta.append(el("span",q.difficulty,"tag"));if(q.answer_type)meta.append(el("span",q.answer_type==="numerical"?"Numerical":q.answer_type==="multiple"?"Multiple":"Single","tag"));if(q.mastered)meta.append(el("span","Mastered","tag good"));
+  const acts=el("div","","acts"),open=el("a",q.answer_type?"Practice":"View","btn");open.href=`/notebook/journal/${q.id}`;
+  const del=el("button","Delete","btn ghost");del.type="button";del.onclick=async()=>{if(!await ask())return;await fetch(`/api/journal/${q.id}`,{method:"DELETE",headers:{"X-CSRF-Token":token}});load()};
+  acts.append(open,del);b.append(el("b",`Class ${q.grade} · ${pretty(q.subject)} · ${pretty(q.chapter)}`),meta);if(q.note)b.append(el("p",q.note,"note"));b.append(acts);row.append(th,b);return row}));
+}
+load();
+</script></body></html>

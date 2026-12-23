@@ -8716,6 +8716,9 @@ def admin_waitlist_csv():
 def favicon():
     return app.send_static_file("favicon.png")
 
+from journal import register as register_journal
+register_journal(app, db, login_required, csrf_ok, notebooks_json, BASE_DIR)
+
 if __name__ == "__main__":
     check_schema()
     _start_realtime()
